@@ -341,34 +341,18 @@ uint32_t* compute_foreground_index(
   return runs;
 }
 
-template <typename T, typename OUT = uint32_t>
-OUT* connected_components3d_26(
-    T* in_labels, 
+// First pass: assigns provisional labels greater than next_label
+// and records equivalences. Returns the last label used.
+template <typename T, typename OUT>
+OUT first_pass_26(
+    T* in_labels, OUT* out_labels,
     const int64_t sx, const int64_t sy, const int64_t sz,
-    size_t max_labels, OUT *out_labels = NULL, size_t &N = _dummy_N
+    const uint32_t* runs, DisjointSet<OUT> &equivalences,
+    OUT next_label
   ) {
 
-	const int64_t sxy = sx * sy;
-	const int64_t voxels = sxy * sz;
+  const int64_t sxy = sx * sy;
 
-  if (out_labels == NULL) {
-    out_labels = new OUT[voxels]();
-  }
-
-  if (max_labels == 0) {
-    return out_labels;
-  }
-
-  max_labels++; // corrects Cython estimation
-  max_labels = std::min(max_labels, static_cast<size_t>(voxels) + 1); // + 1L for an array with no zeros
-  max_labels = std::min(max_labels, static_cast<size_t>(std::numeric_limits<OUT>::max()));
-  
-  DisjointSet<OUT> equivalences(max_labels);
-
-  const std::unique_ptr<uint32_t[]> runs(
-    compute_foreground_index(in_labels, sx, sy, sz)
-  );
-     
   /*
     Layout of forward pass mask (which faces backwards). 
     N is the current location.
@@ -398,7 +382,6 @@ OUT* connected_components3d_26(
   const int64_t M = -1;
   // N = 0;
 
-  OUT next_label = 0;
   int64_t loc = 0;
 
   // Raster Scan 1: Set temporary labels and 
@@ -590,7 +573,41 @@ OUT* connected_components3d_26(
       }
     }
   }
+
+  return next_label;
+}
+
+template <typename T, typename OUT = uint32_t>
+OUT* connected_components3d_26(
+    T* in_labels, 
+    const int64_t sx, const int64_t sy, const int64_t sz,
+    size_t max_labels, OUT *out_labels = NULL, size_t &N = _dummy_N
+  ) {
+
+	const int64_t voxels = sx * sy * sz;
+
+  if (out_labels == NULL) {
+    out_labels = new OUT[voxels]();
+  }
+
+  if (max_labels == 0) {
+    return out_labels;
+  }
+
+  max_labels++; // corrects Cython estimation
+  max_labels = std::min(max_labels, static_cast<size_t>(voxels) + 1); // + 1L for an array with no zeros
+  max_labels = std::min(max_labels, static_cast<size_t>(std::numeric_limits<OUT>::max()));
   
+  DisjointSet<OUT> equivalences(max_labels);
+
+  const std::unique_ptr<uint32_t[]> runs(
+    compute_foreground_index(in_labels, sx, sy, sz)
+  );
+
+  const OUT next_label = first_pass_26<T, OUT>(
+    in_labels, out_labels, sx, sy, sz, runs.get(), equivalences, 0
+  );
+
   return relabel<OUT>(out_labels, sx, sy, sz, next_label, equivalences, N, runs.get());
 }
 
@@ -754,35 +771,17 @@ OUT* connected_components3d_18(
   return relabel<OUT>(out_labels, sx, sy, sz, next_label, equivalences, N, runs.get());
 }
 
-template <typename T, typename OUT = uint32_t>
-OUT* connected_components3d_6(
-    T* in_labels, 
+// First pass: assigns provisional labels greater than next_label
+// and records equivalences. Returns the last label used.
+template <typename T, typename OUT>
+OUT first_pass_6(
+    T* in_labels, OUT* out_labels,
     const int64_t sx, const int64_t sy, const int64_t sz,
-    size_t max_labels, 
-    OUT *out_labels = NULL, size_t &N = _dummy_N,
-    bool periodic_boundary = false
+    const uint32_t* runs, DisjointSet<OUT> &equivalences,
+    OUT next_label
   ) {
 
   const int64_t sxy = sx * sy;
-  const int64_t voxels = sxy * sz;
-
-  if (out_labels == NULL) {
-    out_labels = new OUT[voxels]();
-  }
-
-  if (max_labels == 0) {
-    return out_labels;
-  }
-
-  max_labels++; // corrects Cython estimation
-  max_labels = std::min(max_labels, static_cast<size_t>(voxels) + 1); // + 1L for an array with no zeros
-  max_labels = std::min(max_labels, static_cast<size_t>(std::numeric_limits<OUT>::max()));
-
-  DisjointSet<OUT> equivalences(max_labels);
-
-  const std::unique_ptr<uint32_t[]> runs(
-    compute_foreground_index(in_labels, sx, sy, sz)
-  );
 
   /*
     Layout of forward pass mask (which faces backwards). 
@@ -808,7 +807,6 @@ OUT* connected_components3d_6(
 
   int64_t loc = 0;
   int64_t row = 0;
-  OUT next_label = 0;
 
   // Raster Scan 1: Set temporary labels and 
   // record equivalences in a disjoint set.
@@ -1045,7 +1043,45 @@ OUT* connected_components3d_6(
     }
   }
 
+  return next_label;
+}
+
+template <typename T, typename OUT = uint32_t>
+OUT* connected_components3d_6(
+    T* in_labels, 
+    const int64_t sx, const int64_t sy, const int64_t sz,
+    size_t max_labels, 
+    OUT *out_labels = NULL, size_t &N = _dummy_N,
+    bool periodic_boundary = false
+  ) {
+
+  const int64_t sxy = sx * sy;
+  const int64_t voxels = sxy * sz;
+
+  if (out_labels == NULL) {
+    out_labels = new OUT[voxels]();
+  }
+
+  if (max_labels == 0) {
+    return out_labels;
+  }
+
+  max_labels++; // corrects Cython estimation
+  max_labels = std::min(max_labels, static_cast<size_t>(voxels) + 1); // + 1L for an array with no zeros
+  max_labels = std::min(max_labels, static_cast<size_t>(std::numeric_limits<OUT>::max()));
+
+  DisjointSet<OUT> equivalences(max_labels);
+
+  const std::unique_ptr<uint32_t[]> runs(
+    compute_foreground_index(in_labels, sx, sy, sz)
+  );
+
+  const OUT next_label = first_pass_6<T, OUT>(
+    in_labels, out_labels, sx, sy, sz, runs.get(), equivalences, 0
+  );
+
   if (periodic_boundary) {
+    int64_t loc = 0;
     for (int64_t z = 0; z < sz; z++) {
       for (int64_t y = 0; y < sy; y++) {
         loc = sx * (y + sy * z);
