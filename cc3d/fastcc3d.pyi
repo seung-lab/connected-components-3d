@@ -71,6 +71,7 @@ def connected_components(
     out_file: Union[str, BinaryIO, None] = None,
     periodic_boundary: bool = False,
     binary_image: bool = False,
+    parallel: int = 1,
 ) -> NDArray[Union[np.uint16, np.uint32, np.uint64]]: ...
 @overload
 def connected_components(
@@ -83,6 +84,7 @@ def connected_components(
     out_file: Union[str, BinaryIO, None] = None,
     periodic_boundary: bool = False,
     binary_image: bool = False,
+    parallel: int = 1,
 ) -> NDArray[Union[np.uint16, np.uint32, np.uint64]]: ...
 @overload
 def connected_components(
@@ -96,6 +98,7 @@ def connected_components(
     out_file: Union[str, BinaryIO, None] = None,
     periodic_boundary: bool = False,
     binary_image: bool = False,
+    parallel: int = 1,
 ) -> tuple[NDArray[Union[np.uint16, np.uint32, np.uint64]], int]: ...
 @overload
 def connected_components(
@@ -108,6 +111,7 @@ def connected_components(
     out_file: Union[str, BinaryIO, None] = None,
     periodic_boundary: bool = False,
     binary_image: bool = False,
+    parallel: int = 1,
 ) -> tuple[NDArray[Union[np.uint16, np.uint32, np.uint64]], int]: ...
 def connected_components(  # type: ignore[misc]
     data: NDArray[Any],
@@ -119,6 +123,7 @@ def connected_components(  # type: ignore[misc]
     out_file: Union[str, BinaryIO, None] = None,
     periodic_boundary: bool = False,
     binary_image: bool = False,
+    parallel: int = 1,
 ) -> Union[
     NDArray[Union[np.uint16, np.uint32, np.uint64]],
     tuple[NDArray[Union[np.uint16, np.uint32, np.uint64]], int],
@@ -151,6 +156,9 @@ def connected_components(  # type: ignore[misc]
             treat as a binary image (foreground > 0, background == 0).
             Certain inputs will always be treated as a binary
             image (e.g. bool dtype, delta == max int or max float etc.).
+        parallel: Number of threads to use. The output is the same
+            regardless of the number of threads. Currently only supported
+            for 6 and 26-connected multivalued 3D images.
 
     Returns:
         Returns either a tuple `(out, N)` if return_N is True, or just `out`
@@ -213,6 +221,7 @@ def each(
 
 def estimate_provisional_labels(
     data: NDArray[Any],
+    parallel: int = 1,
 ) -> tuple[int, int, int]:
     """Estimate the number of provisional labels required for connected components."""
     ...
