@@ -1719,3 +1719,41 @@ def test_binary_image_2d(dtype, connectivity, periodic_boundary, size):
 
 
 
+
+@pytest.mark.parametrize("parallel", (2, 7, 200)) # 200 > number of z-planes
+@pytest.mark.parametrize("order", ("C", "F"))
+@pytest.mark.parametrize("num_colors", (0, 1, 5, 100))
+@pytest.mark.parametrize("connectivity,periodic_boundary", ((26, False), (6, False), (6, True)))
+def test_parallel_matches_single_threaded(num_colors, order, parallel, connectivity, periodic_boundary):
+  rng = np.random.default_rng(0)
+  labels = rng.integers(0, num_colors + 1, size=(47, 41, 43), dtype=np.uint32)
+  labels[10:20,:,:] = 0 # some threads have nothing to do
+  labels[:,:,10:20] = 0
+  if not periodic_boundary: # keep the faces that wrap around
+    labels[40:,:,:] = 0
+    labels[:,:,35:] = 0
+  labels = np.asarray(labels, order=order)
+
+  kwargs = { "connectivity": connectivity, "periodic_boundary": periodic_boundary, "return_N": True }
+  expected, N_expected = cc3d.connected_components(labels, **kwargs)
+  out, N = cc3d.connected_components(labels, parallel=parallel, **kwargs)
+  assert N == N_expected
+  assert np.array_equal(out, expected)
+  assert cc3d.estimate_provisional_labels(labels, parallel) == cc3d.estimate_provisional_labels(labels)
+
+@pytest.mark.parametrize("connectivity", (6, 26))
+def test_parallel_all_different(connectivity):
+  labels = np.arange(1, 20 * 21 * 22 + 1, dtype=np.uint32).reshape((20,21,22), order="F")
+  assert np.array_equal(cc3d.connected_components(labels, connectivity=connectivity, parallel=3), labels)
+
+@pytest.mark.parametrize("shape,kwargs", [
+  ((4,4,4), { "parallel": 0 }),
+  ((4,4,4), { "connectivity": 18 }),
+  ((4,4,4), { "delta": 1 }),
+  ((4,4,4), { "binary_image": True }),
+  ((4,4), { "connectivity": 8 }),
+  ((4,4), { "connectivity": 26 }),
+])
+def test_parallel_unsupported(shape, kwargs):
+  with pytest.raises(ValueError):
+    cc3d.connected_components(np.ones(shape, dtype=np.uint8), **{ "parallel": 2, **kwargs })

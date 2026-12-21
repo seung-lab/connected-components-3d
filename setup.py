@@ -36,6 +36,9 @@ else:
 if sys.platform == 'darwin':
   extra_compile_args += [ '-stdlib=libc++', '-mmacosx-version-min=10.9' ]
 
+# std::async needs this with glibc < 2.34
+extra_link_args = [ '-pthread' ] if sys.platform.startswith('linux') else []
+
 setuptools.setup(
   name="connected-components-3d",
   version="4.1.0",
@@ -52,6 +55,7 @@ setuptools.setup(
       language='c++',
       include_dirs=[ 'cc3d', str(NumpyImport()) ],
       extra_compile_args=extra_compile_args,
+      extra_link_args=extra_link_args,
     )
   ],
   author="William Silversmith",
