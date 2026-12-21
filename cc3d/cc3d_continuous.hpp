@@ -398,8 +398,13 @@ OUT* connected_components3d(
     size_t max_labels, const int64_t connectivity, const T delta,
     OUT *out_labels = NULL, size_t &N = _dummy_N, 
     const bool periodic_boundary = false, 
-    const bool is_binary_image = false
+    const bool is_binary_image = false,
+    const int64_t parallel = 1
   ) {
+
+  if (parallel > 1 && (is_binary_image || delta != 0)) {
+    throw std::runtime_error("parallel is not supported for binary or continuous images.");
+  }
 
   // see fastcc3d.pyx, we try to determine what 
   // should be considered a binary image via 
@@ -416,7 +421,7 @@ OUT* connected_components3d(
     return connected_components3d<T,OUT>(
       in_labels, sx, sy, sz, 
       max_labels, connectivity, 
-      out_labels, N, periodic_boundary
+      out_labels, N, periodic_boundary, parallel
     );
   }
 
