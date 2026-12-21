@@ -49,10 +49,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <future>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace cc3d {
@@ -60,6 +62,24 @@ namespace cc3d {
 static size_t _dummy_N;
 static int64_t _dummy_row_start;
 static int64_t _dummy_row_end;
+
+// Run fn(0), fn(1), ..., fn(n-1), each on its own thread, and wait for all of them.
+// Exceptions thrown by fn are rethrown here. n = 1 runs on the calling thread.
+template <typename F>
+void parallel_for(const int64_t n, const F &fn) {
+  if (n == 1) {
+    fn(0);
+    return;
+  }
+
+  std::vector<std::future<void>> tasks;
+  for (int64_t p = 0; p < n; p++) {
+    tasks.push_back(std::async(std::launch::async, [&fn, p](){ fn(p); }));
+  }
+  for (auto &task : tasks) {
+    task.get();
+  }
+}
 
 template <typename T>
 class DisjointSet {
@@ -245,7 +265,8 @@ template <typename OUT = uint32_t>
 OUT* relabel(
     OUT* out_labels, const int64_t sx, const int64_t sy, const int64_t sz,
     const int64_t num_labels, DisjointSet<OUT> &equivalences,
-    size_t &N, const uint32_t *runs
+    size_t &N, const uint32_t *runs,
+    const std::vector<int64_t> &label_offsets = { 0 } // see slab_label_offsets
   ) {
 
   if (num_labels <= 1) {
@@ -259,6 +280,10 @@ OUT* relabel(
 
   for (int64_t i = 1; i <= num_labels; i++) {
     label = equivalences.root(i);
+    if (label == 0) { // unused label: skip to the end of this slab's range
+      i = *std::lower_bound(label_offsets.begin(), label_offsets.end(), i);
+      continue;
+    }
     if (renumber[label] == 0) {
       renumber[label] = next_label;
       renumber[i] = next_label;
@@ -272,13 +297,24 @@ OUT* relabel(
   N = next_label - 1;
   if (N < static_cast<size_t>(num_labels)) {
     // Raster Scan 2: Write final labels based on equivalences
-    for (int64_t row = 0; row < sy * sz; row++) {
-      int64_t xstart = runs[row << 1];
-      int64_t xend = runs[(row << 1) + 1];
-      for (int64_t loc = sx * row + xstart; loc < sx * row + xend; loc++) {
-        out_labels[loc] = renumber[out_labels[loc]];
+    const int64_t parallel = label_offsets.size();
+    const OUT* final_labels = renumber.get();
+    parallel_for(parallel, [&](const int64_t p) {
+      for (int64_t row = sy * sz * p / parallel; row < sy * sz * (p + 1) / parallel; row++) {
+        int64_t loc = sx * row + runs[row << 1];
+        const int64_t loc_end = sx * row + runs[(row << 1) + 1];
+        // Unrolled by hand because compilers can't tell that out_labels
+        // and final_labels don't overlap. Much faster than the loop below.
+        for (; loc + 4 <= loc_end; loc += 4) {
+          OUT next[4];
+          for (int i = 0; i < 4; i++) { next[i] = final_labels[out_labels[loc + i]]; }
+          for (int i = 0; i < 4; i++) { out_labels[loc + i] = next[i]; }
+        }
+        for (; loc < loc_end; loc++) {
+          out_labels[loc] = final_labels[out_labels[loc]];
+        }
       }
-    }
+    });
   }
 
   return out_labels;
@@ -288,12 +324,39 @@ template <typename T>
 size_t estimate_provisional_label_count(
   T* in_labels, const int64_t sx, const int64_t voxels,
   int64_t &first_foreground_row = _dummy_row_start, 
-  int64_t &last_foreground_row = _dummy_row_end
+  int64_t &last_foreground_row = _dummy_row_end,
+  const int64_t parallel = 1
 ) {
   first_foreground_row = -1; // first row with any foreground
   last_foreground_row = -1; // last row with any foreground
 
   size_t count = 0; // number of transitions between labels
+
+  if (parallel > 1 && voxels > sx) {
+    const int64_t rows = voxels / sx;
+    std::vector<size_t> counts(parallel);
+    std::vector<int64_t> first(parallel), last(parallel);
+    parallel_for(parallel, [&](const int64_t p) {
+      const int64_t start = rows * p / parallel;
+      const int64_t end = rows * (p + 1) / parallel;
+      int64_t first_row, last_row; // locals avoid false sharing
+      counts[p] = estimate_provisional_label_count(
+        in_labels + start * sx, sx, (end - start) * sx, first_row, last_row
+      );
+      first[p] = start + first_row;
+      last[p] = start + last_row;
+    });
+
+    for (int64_t p = 0; p < parallel; p++) {
+      if (counts[p] > 0) {
+        first_foreground_row = (count == 0) ? first[p] : first_foreground_row;
+        last_foreground_row = last[p];
+        count += counts[p];
+      }
+    }
+    return count;
+  }
+
   size_t row_count = 0; // per row
 
   for (int64_t row = 0, loc = 0; loc < voxels; loc += sx, row++) {
@@ -316,29 +379,130 @@ size_t estimate_provisional_label_count(
 
 template <typename T>
 uint32_t* compute_foreground_index(
-  T* in_labels, const int64_t sx, const int64_t sy, const int64_t sz
+  T* in_labels, const int64_t sx, const int64_t sy, const int64_t sz,
+  const int64_t parallel = 1
 ) {
-  const int64_t voxels = sx * sy * sz;
+  const int64_t rows = sy * sz;
   uint32_t* runs = new uint32_t[2*sy*sz]();
 
-  int64_t row = 0;
-  for (int64_t loc = 0; loc < voxels; loc += sx, row++) {
-    size_t index = (row << 1);
-    for (int64_t x = 0; x < sx; x++) {
-      if (in_labels[loc + x]) {
-          runs[index] = static_cast<uint32_t>(x);
+  parallel_for(parallel, [=](const int64_t p) {
+    for (int64_t row = rows * p / parallel; row < rows * (p + 1) / parallel; row++) {
+      const int64_t loc = row * sx;
+      size_t index = (row << 1);
+      for (int64_t x = 0; x < sx; x++) {
+        if (in_labels[loc + x]) {
+            runs[index] = static_cast<uint32_t>(x);
+            break;
+        }
+      }
+      for (int64_t x = sx - 1; x >= runs[index]; x--) {
+        if (in_labels[loc + x]) {
+          runs[index+1] = static_cast<uint32_t>(x + 1);
           break;
+        }
       }
     }
-    for (int64_t x = sx - 1; x >= runs[index]; x--) {
-      if (in_labels[loc + x]) {
-        runs[index+1] = static_cast<uint32_t>(x + 1);
-        break;
-      }
-    }
-  }
+  });
 
   return runs;
+}
+
+// Multithreading divides the image along z into one slab per thread: slab p
+// covers z in [sz * p / parallel, sz * (p+1) / parallel). Each is labeled as if it
+// were an independent image and then stitched to its neighbor. No locks are
+// needed as each slab has its own range of labels in the union-find array.
+
+// Returns one offset per slab. Slab p uses labels starting from offsets[p] + 1.
+template <typename T>
+std::vector<int64_t> slab_label_offsets(
+  T* in_labels, const int64_t sx, const int64_t sy, const int64_t sz,
+  const size_t max_labels, int64_t parallel
+) {
+  parallel = std::min(parallel, sz);
+  if (parallel <= 1) {
+    return { 0 };
+  }
+
+  const int64_t sxy = sx * sy;
+  std::vector<int64_t> offsets(parallel + 1);
+  parallel_for(parallel, [&](const int64_t p) {
+    const int64_t z = sz * p / parallel;
+    int64_t first_row, last_row; // the default arguments are shared by all threads
+    offsets[p+1] = estimate_provisional_label_count(
+      in_labels + z * sxy, sx, (sz * (p+1) / parallel - z) * sxy, first_row, last_row
+    );
+  });
+  for (int64_t p = 0; p < parallel; p++) {
+    offsets[p+1] += offsets[p];
+  }
+
+  if (static_cast<size_t>(offsets.back()) > max_labels) {
+    return { 0 }; // a single thread leaves no gaps, so it might still fit
+  }
+  offsets.pop_back();
+  return offsets;
+}
+
+// Unify 6 or 26-connected labels across slab boundaries. Pairs of touching
+// labels are collected in parallel, but unified by one thread.
+template <typename T, typename OUT>
+void stitch_slabs(
+  T* in_labels, OUT* out_labels,
+  const int64_t sx, const int64_t sy, const int64_t sz,
+  const uint32_t *runs, DisjointSet<OUT> &equivalences,
+  const int64_t parallel, const int64_t connectivity
+) {
+  const int64_t sxy = sx * sy;
+  std::vector<std::vector<std::pair<OUT,OUT>>> pairs(parallel - 1);
+
+  parallel_for(parallel - 1, [&](const int64_t p) {
+    // Most pairs are repeats, so skip those in a small cache of recent pairs.
+    // Labels start from 1, so the initial {0,0} never matches.
+    std::vector<std::pair<OUT,OUT>> recent(4096);
+    const auto add_pair = [&](const int64_t loc, const int64_t neighbor) {
+      const std::pair<OUT,OUT> pair(out_labels[loc], out_labels[neighbor]);
+      const uint64_t key = (static_cast<uint64_t>(pair.first) << 32) ^ pair.second;
+      auto &slot = recent[(key * 0x9E3779B97F4A7C15ULL) >> 52]; // top 12 bits of hash
+      if (slot != pair) {
+        slot = pair;
+        pairs[p].push_back(pair);
+      }
+    };
+
+    const int64_t z = sz * (p+1) / parallel;
+    for (int64_t y = 0; y < sy; y++) {
+      const int64_t row = y + sy * z;
+      for (int64_t x = runs[row << 1]; x < runs[(row << 1) + 1]; x++) {
+        const int64_t loc = x + sx * row;
+        const T cur = in_labels[loc];
+
+        if (cur == 0) {
+          continue;
+        }
+        else if (cur == in_labels[loc - sxy]) {
+          // 6: the only neighbor. 26: the center of the 3x3 neighborhood touches
+          // the other 8, so the previous slab already unified them.
+          add_pair(loc, loc - sxy);
+        }
+        else if (connectivity == 26) {
+          for (int64_t ny = std::max(y - 1, int64_t(0)); ny <= std::min(y + 1, sy - 1); ny++) {
+            for (int64_t nx = std::max(x - 1, int64_t(0)); nx <= std::min(x + 1, sx - 1); nx++) {
+              const int64_t neighbor = nx + sx * ny + sxy * (z - 1);
+              if (cur == in_labels[neighbor]) {
+                add_pair(loc, neighbor);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  for (const auto &boundary : pairs) {
+    for (const auto &pair : boundary) {
+      equivalences.unify(pair.first, pair.second);
+    }
+  }
 }
 
 // First pass: assigns provisional labels greater than next_label
@@ -575,40 +739,6 @@ OUT first_pass_26(
   }
 
   return next_label;
-}
-
-template <typename T, typename OUT = uint32_t>
-OUT* connected_components3d_26(
-    T* in_labels, 
-    const int64_t sx, const int64_t sy, const int64_t sz,
-    size_t max_labels, OUT *out_labels = NULL, size_t &N = _dummy_N
-  ) {
-
-	const int64_t voxels = sx * sy * sz;
-
-  if (out_labels == NULL) {
-    out_labels = new OUT[voxels]();
-  }
-
-  if (max_labels == 0) {
-    return out_labels;
-  }
-
-  max_labels++; // corrects Cython estimation
-  max_labels = std::min(max_labels, static_cast<size_t>(voxels) + 1); // + 1L for an array with no zeros
-  max_labels = std::min(max_labels, static_cast<size_t>(std::numeric_limits<OUT>::max()));
-  
-  DisjointSet<OUT> equivalences(max_labels);
-
-  const std::unique_ptr<uint32_t[]> runs(
-    compute_foreground_index(in_labels, sx, sy, sz)
-  );
-
-  const OUT next_label = first_pass_26<T, OUT>(
-    in_labels, out_labels, sx, sy, sz, runs.get(), equivalences, 0
-  );
-
-  return relabel<OUT>(out_labels, sx, sy, sz, next_label, equivalences, N, runs.get());
 }
 
 template <typename T, typename OUT = uint32_t>
@@ -1046,13 +1176,13 @@ OUT first_pass_6(
   return next_label;
 }
 
-template <typename T, typename OUT = uint32_t>
-OUT* connected_components3d_6(
+// Shared by the 6 and 26-connected versions below.
+template <typename T, typename OUT>
+OUT* connected_components3d_slabs(
     T* in_labels, 
     const int64_t sx, const int64_t sy, const int64_t sz,
-    size_t max_labels, 
-    OUT *out_labels = NULL, size_t &N = _dummy_N,
-    bool periodic_boundary = false
+    size_t max_labels, OUT *out_labels, size_t &N,
+    const int64_t connectivity, const bool periodic_boundary, int64_t parallel
   ) {
 
   const int64_t sxy = sx * sy;
@@ -1070,15 +1200,33 @@ OUT* connected_components3d_6(
   max_labels = std::min(max_labels, static_cast<size_t>(voxels) + 1); // + 1L for an array with no zeros
   max_labels = std::min(max_labels, static_cast<size_t>(std::numeric_limits<OUT>::max()));
 
+  const std::vector<int64_t> offsets = slab_label_offsets(
+    in_labels, sx, sy, sz, max_labels - 1, parallel
+  );
+  parallel = offsets.size();
+
   DisjointSet<OUT> equivalences(max_labels);
 
   const std::unique_ptr<uint32_t[]> runs(
-    compute_foreground_index(in_labels, sx, sy, sz)
+    compute_foreground_index(in_labels, sx, sy, sz, parallel)
   );
 
-  const OUT next_label = first_pass_6<T, OUT>(
-    in_labels, out_labels, sx, sy, sz, runs.get(), equivalences, 0
-  );
+  // Raster Scan 1: Set temporary labels and
+  // record equivalences in a disjoint set.
+  std::vector<OUT> last_label(parallel);
+  parallel_for(parallel, [&](const int64_t p) {
+    const int64_t z = sz * p / parallel;
+    T* slab_in = in_labels + sxy * z;
+    OUT* slab_out = out_labels + sxy * z;
+    const int64_t slab_sz = sz * (p+1) / parallel - z;
+    const uint32_t* slab_runs = runs.get() + 2 * sy * z;
+    const OUT offset = static_cast<OUT>(offsets[p]);
+    last_label[p] = (connectivity == 26) // direct calls: a function pointer was 2% slower
+      ? first_pass_26<T, OUT>(slab_in, slab_out, sx, sy, slab_sz, slab_runs, equivalences, offset)
+      : first_pass_6<T, OUT>(slab_in, slab_out, sx, sy, slab_sz, slab_runs, equivalences, offset);
+  });
+
+  stitch_slabs<T, OUT>(in_labels, out_labels, sx, sy, sz, runs.get(), equivalences, parallel, connectivity);
 
   if (periodic_boundary) {
     int64_t loc = 0;
@@ -1108,7 +1256,32 @@ OUT* connected_components3d_6(
     }
   }
 
-  return relabel<OUT>(out_labels, sx, sy, sz, next_label, equivalences, N, runs.get());
+  return relabel<OUT>(out_labels, sx, sy, sz, last_label.back(), equivalences, N, runs.get(), offsets);
+}
+
+template <typename T, typename OUT = uint32_t>
+OUT* connected_components3d_26(
+    T* in_labels, 
+    const int64_t sx, const int64_t sy, const int64_t sz,
+    size_t max_labels, OUT *out_labels = NULL, size_t &N = _dummy_N,
+    int64_t parallel = 1
+  ) {
+  return connected_components3d_slabs<T, OUT>(
+    in_labels, sx, sy, sz, max_labels, out_labels, N, 26, false, parallel
+  );
+}
+
+template <typename T, typename OUT = uint32_t>
+OUT* connected_components3d_6(
+    T* in_labels, 
+    const int64_t sx, const int64_t sy, const int64_t sz,
+    size_t max_labels, 
+    OUT *out_labels = NULL, size_t &N = _dummy_N,
+    bool periodic_boundary = false, int64_t parallel = 1
+  ) {
+  return connected_components3d_slabs<T, OUT>(
+    in_labels, sx, sy, sz, max_labels, out_labels, N, 6, periodic_boundary, parallel
+  );
 }
 
 // Uses the "Spaghetti labeling" algorithm for 4-connected.
@@ -1462,13 +1635,18 @@ OUT* connected_components3d(
     const int64_t sx, const int64_t sy, const int64_t sz,
     size_t max_labels, const int64_t connectivity,
     OUT *out_labels = NULL, size_t &N = _dummy_N, 
-    bool periodic_boundary = false
+    bool periodic_boundary = false,
+    const int64_t parallel = 1
   ) {
+
+  if (parallel > 1 && connectivity != 26 && connectivity != 6) {
+    throw std::runtime_error("parallel is only supported for 6 and 26-connected images.");
+  }
 
   if (connectivity == 26) {
     return connected_components3d_26<T, OUT>(
       in_labels, sx, sy, sz, 
-      max_labels, out_labels, N
+      max_labels, out_labels, N, parallel
     );
   }
   else if (connectivity == 18) {
@@ -1480,7 +1658,7 @@ OUT* connected_components3d(
   else if (connectivity == 6) {
     return connected_components3d_6<T, OUT>(
       in_labels, sx, sy, sz, 
-      max_labels, out_labels, N, periodic_boundary
+      max_labels, out_labels, N, periodic_boundary, parallel
     );
   }
   else if (connectivity == 8) {
@@ -1511,14 +1689,19 @@ OUT* connected_components3d(
     T* in_labels, 
     const int64_t sx, const int64_t sy, const int64_t sz,
     const int64_t connectivity=26, size_t &N = _dummy_N,
-    const bool periodic_boundary = false
+    const bool periodic_boundary = false, const int64_t parallel = 1
   ) {
   const size_t voxels = sx * sy * sz;
-  size_t max_labels = std::min(estimate_provisional_label_count(in_labels, sx, voxels), voxels);
+  size_t max_labels = std::min(
+    estimate_provisional_label_count(
+      in_labels, sx, voxels, _dummy_row_start, _dummy_row_end, parallel
+    ),
+    voxels
+  );
   return connected_components3d<T, OUT>(
     in_labels, sx, sy, sz, 
     max_labels, connectivity, 
-    NULL, N, periodic_boundary
+    NULL, N, periodic_boundary, parallel
   );
 }
 
