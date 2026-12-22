@@ -61,8 +61,9 @@ cdef extern from "cc3d.hpp" namespace "cc3d":
   cdef size_t estimate_provisional_label_count[T](
     T* in_labels, int64_t sx, int64_t voxels,
     int64_t &first_foreground_row, 
-    int64_t &last_foreground_row
-  ) nogil
+    int64_t &last_foreground_row,
+    int64_t parallel
+  ) except + nogil
 
 cdef extern from "cc3d_continuous.hpp" namespace "cc3d":
   cdef uint32_t* connected_components3d[T,U](
@@ -70,7 +71,8 @@ cdef extern from "cc3d_continuous.hpp" namespace "cc3d":
     int64_t sx, int64_t sy, int64_t sz,
     int64_t max_labels, int64_t connectivity, T delta,
     U* out_labels, size_t &N, 
-    native_bool periodic_boundary, native_bool binary_image
+    native_bool periodic_boundary, native_bool binary_image,
+    int64_t parallel
   ) except + nogil
 
 cdef extern from "cc3d_graphs.hpp" namespace "cc3d":
@@ -166,7 +168,7 @@ cdef int64_t even_ceil(int64_t N):
   return N
 
 @cython.binding(True)
-def estimate_provisional_labels(data:np.ndarray) -> Tuple[int,int,int]:
+def estimate_provisional_labels(data:np.ndarray, int64_t parallel=1) -> Tuple[int,int,int]:
   cdef uint8_t[:] arr_memview8u
   cdef uint16_t[:] arr_memview16u
   cdef uint32_t[:] arr_memview32u
@@ -198,37 +200,37 @@ def estimate_provisional_labels(data:np.ndarray) -> Tuple[int,int,int]:
       arr_memview64u = linear_data.view(np.uint64)
       epl = estimate_provisional_label_count[uint64_t](
         &arr_memview64u[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
+        first_foreground_row, last_foreground_row, parallel
       )
     elif dtype in (np.uint32, np.int32):
       arr_memview32u = linear_data.view(np.uint32)
       epl = estimate_provisional_label_count[uint32_t](
         &arr_memview32u[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
+        first_foreground_row, last_foreground_row, parallel
       )
     elif dtype in (np.uint16, np.int16):
       arr_memview16u = linear_data.view(np.uint16)
       epl = estimate_provisional_label_count[uint16_t](
         &arr_memview16u[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
+        first_foreground_row, last_foreground_row, parallel
       )
     elif dtype in (np.uint8, np.int8, bool):
       arr_memview8u = linear_data.view(np.uint8)
       epl = estimate_provisional_label_count[uint8_t](
         &arr_memview8u[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
+        first_foreground_row, last_foreground_row, parallel
       )
     elif dtype == np.float32:
       arr_memviewf = linear_data
       epl = estimate_provisional_label_count[float](
         &arr_memviewf[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
+        first_foreground_row, last_foreground_row, parallel
       )
     elif dtype == np.float64:
       arr_memviewd = linear_data
       epl = estimate_provisional_label_count[double](
         &arr_memviewd[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
+        first_foreground_row, last_foreground_row, parallel
       )
     else:
       raise TypeError(
@@ -252,6 +254,7 @@ def connected_components(
   out_file:Optional[Union[str, BinaryIO]] = None,
   periodic_boundary:bool = False,
   binary_image:bool = False,
+  int64_t parallel=1,
 ) -> np.ndarray:
   """
   Connected components applied to 2D or 3D images.
@@ -290,6 +293,9 @@ def connected_components(
       image (e.g. bool dtype, delta == max int or max float etc.).
       Certain optimizations are available for binary images that
       are not possible for multivalued images.
+    parallel: number of threads to use. The output is the same
+      regardless of the number of threads. Currently only supported
+      for 6 and 26-connected multivalued 3D images.
 
   let OUT = 1D, 2D or 3D numpy array remapped to reflect
     the connected components sequentially numbered from 1 to N. 
@@ -317,6 +323,9 @@ def connected_components(
     raise ValueError("Only 4, 8, and 6, 18, 26 connectivities are supported for 2D images. Got: " + str(connectivity))
   elif dims != 2 and connectivity not in (6, 18, 26):
     raise ValueError("Only 6, 18, and 26 connectivities are supported for 3D images. Got: " + str(connectivity))
+
+  if parallel <= 0:
+    raise ValueError(f"parallel must be greater than 0. Got: {parallel}")
 
   if periodic_boundary and connectivity not in (4, 8, 6):
     raise ValueError(f"periodic_boundary is not yet implemented for {connectivity}-connectivity.")
@@ -383,7 +392,7 @@ def connected_components(
     first_foreground_row = 0
     last_foreground_row = sy
   else:
-    epl, first_foreground_row, last_foreground_row = estimate_provisional_labels(data)
+    epl, first_foreground_row, last_foreground_row = estimate_provisional_labels(data, parallel)
 
   max_labels = min(epl, voxels)
 
@@ -393,6 +402,9 @@ def connected_components(
   else:
     delta = int(delta)
     binary_image = binary_image or (delta == np.iinfo(dtype).max)
+
+  if parallel > 1 and (dims != 3 or connectivity not in (6, 26) or binary_image or delta != 0):
+    raise ValueError("parallel > 1 is currently only supported for 6 and 26-connected multivalued 3D images.")
 
   # OpenCV made a great point that for binary images,
   # the highest number of provisional labels is 
@@ -475,21 +487,21 @@ def connected_components(
           &arr_memview64u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint32:
         connected_components3d[uint64_t, uint32_t](
           &arr_memview64u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint64:
         connected_components3d[uint64_t, uint64_t](
           &arr_memview64u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
     elif dtype in (np.uint32, np.int32):
       arr_memview32u = data.view(np.uint32)
@@ -498,21 +510,21 @@ def connected_components(
           &arr_memview32u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint32:
         connected_components3d[uint32_t, uint32_t](
           &arr_memview32u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint64:
         connected_components3d[uint32_t, uint64_t](
           &arr_memview32u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
     elif dtype in (np.uint16, np.int16):
       arr_memview16u = data.view(np.uint16)
@@ -521,21 +533,21 @@ def connected_components(
           &arr_memview16u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint32:
         connected_components3d[uint16_t, uint32_t](
           &arr_memview16u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint64:
         connected_components3d[uint16_t, uint64_t](
           &arr_memview16u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
     elif dtype in (np.uint8, np.int8, bool):
       arr_memview8u = data.view(np.uint8)
@@ -544,21 +556,21 @@ def connected_components(
           &arr_memview8u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint32:
         connected_components3d[uint8_t, uint32_t](
           &arr_memview8u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint64:
         connected_components3d[uint8_t, uint64_t](
           &arr_memview8u[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
     elif dtype == np.float32:
       arr_memviewf = data
@@ -567,21 +579,21 @@ def connected_components(
           &arr_memviewf[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint32:
         connected_components3d[float, uint32_t](
           &arr_memviewf[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint64:
         connected_components3d[float, uint64_t](
           &arr_memviewf[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
     elif dtype == np.float64:
       arr_memviewd = data
@@ -590,21 +602,21 @@ def connected_components(
           &arr_memviewd[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint32:
         connected_components3d[double, uint32_t](
           &arr_memviewd[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
       elif out_dtype == np.uint64:
         connected_components3d[double, uint64_t](
           &arr_memviewd[0,0,0],
           sx, sy, sz, max_labels, connectivity, delta,
           <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
+          periodic_boundary, binary_image, parallel
         )
     else:
       raise TypeError(
