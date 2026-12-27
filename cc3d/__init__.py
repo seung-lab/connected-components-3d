@@ -229,11 +229,14 @@ def largest_k(
   order: Literal["C", "F"] = "C" if img.flags.c_contiguous else "F"
 
   if k == 0:
-    return np.zeros(img.shape, dtype=np.uint16, order=order)
+    cc_out = np.zeros(img.shape, dtype=np.uint16, order=order)
+    if return_N:
+      return cc_out, 0
+    return cc_out
   
   if precomputed_ccl:
     cc_labels = np.copy(img, order="F")
-    N = np.max(cc_labels)
+    N = np.max(cc_labels) if cc_labels.size else 0
   else:
     cc_labels, N = connected_components(
       img, connectivity=connectivity, 
