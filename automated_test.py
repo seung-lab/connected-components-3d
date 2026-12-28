@@ -1237,6 +1237,70 @@ def test_dust_mask_all(invert):
     assert np.all(recovered == 1)
     assert N == 1
 
+@pytest.mark.parametrize("dtype", [np.int8, np.int16, np.int32, np.int64])
+@pytest.mark.parametrize("in_place", [False, True])
+@pytest.mark.parametrize("invert", [False, True])
+def test_dust_degenerate_signed_results(dtype, in_place, invert):
+  # Every component passes the threshold. Retaining all labels must not
+  # expose the temporary unsigned view, and inverting must honor in_place.
+  img = np.array([[0, -3, -3], [0, -3, -3]], dtype=dtype)
+  original = img.copy()
+  result, N = cc3d.dust(
+    img, threshold=1, connectivity=8, in_place=in_place,
+    invert=invert, return_N=True,
+  )
+
+  expected = np.zeros_like(original) if invert else original
+  assert result.dtype == original.dtype
+  np.testing.assert_array_equal(result, expected)
+  assert N == (0 if invert else 1)
+  assert np.shares_memory(img, result) == in_place
+  np.testing.assert_array_equal(img, expected if in_place else original)
+
+
+@pytest.mark.parametrize("dtype", [np.int16, np.uint16])
+@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("in_place", [False, True])
+@pytest.mark.parametrize("invert", [False, True])
+def test_dust_degenerate_precomputed_results(dtype, order, in_place, invert):
+  # This is a valid precomputed label image. The range contains its only
+  # component and exercises the same early return with precomputed labels.
+  img = np.array([[0, 1], [0, 1], [0, 0]], dtype=dtype, order=order)
+  original = img.copy()
+  result, N = cc3d.dust(
+    img, threshold=(1, 3), precomputed_ccl=True,
+    in_place=in_place, invert=invert, return_N=True,
+  )
+
+  expected = np.zeros_like(original) if invert else original
+  assert result.dtype == img.dtype
+  np.testing.assert_array_equal(result, expected)
+  assert N == (0 if invert else 1)
+  assert np.shares_memory(img, result) == in_place
+  np.testing.assert_array_equal(img, expected if in_place else original)
+
+
+@pytest.mark.parametrize("shape,connectivity", [((0, 3), 8), ((2, 0, 3), 26)])
+@pytest.mark.parametrize("dtype", [np.int16, np.uint16])
+@pytest.mark.parametrize("precomputed_ccl", [False, True])
+@pytest.mark.parametrize("invert", [False, True])
+def test_dust_degenerate_empty_results(shape, connectivity, dtype, precomputed_ccl, invert):
+  img = np.empty(shape, dtype=dtype)
+  result, N = cc3d.dust(
+    img, threshold=1, connectivity=connectivity,
+    precomputed_ccl=precomputed_ccl, invert=invert, return_N=True,
+  )
+  assert result.shape == shape
+  assert result.dtype == img.dtype
+  assert N == 0
+  result = cc3d.dust(
+    img, threshold=1, connectivity=connectivity,
+    precomputed_ccl=precomputed_ccl, invert=invert,
+  )
+  assert result.shape == shape
+  assert result.dtype == img.dtype
+
+
 @pytest.mark.parametrize("dtype", TEST_TYPES)
 @pytest.mark.parametrize("connectivity", (6,18,26))
 @pytest.mark.parametrize("order", ("C", "F"))

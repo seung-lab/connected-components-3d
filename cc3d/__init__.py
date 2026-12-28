@@ -107,7 +107,7 @@ def dust(
 
   if precomputed_ccl:
     cc_labels = img
-    N = np.max(cc_labels)
+    N = np.max(cc_labels) if cc_labels.size else 0
   else:
     cc_labels, N = connected_components(
       img, connectivity=connectivity, 
@@ -137,8 +137,9 @@ def dust(
       dust_N += 1
 
   if len(to_mask) == 0:
-    if invert:
-      img = np.zeros(img.shape, dtype=img.dtype, order="F")
+    if invert and img.size:
+      img[...] = 0
+    img = img.view(orig_dtype)
 
     if return_N:
       return (img, dust_N)
