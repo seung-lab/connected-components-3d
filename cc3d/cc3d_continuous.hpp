@@ -30,6 +30,7 @@
 #define CC3D_CONTINUOUS_HPP 
 
 #include "cc3d_binary.hpp"
+#include <type_traits>
 
 namespace {
 
@@ -229,7 +230,7 @@ OUT* connected_components2d_4(
   // Raster Scan 1: Set temporary labels and 
   // record equivalences in a disjoint set.
 
-  T cur = 0;
+  std::remove_const_t<T> cur = 0;
   for (int64_t y = 0; y < sy; y++, row++) {
     const int64_t xstart = runs[row << 1];
     const int64_t xend = runs[(row << 1) + 1];
@@ -295,8 +296,8 @@ OUT* connected_components2d_8(
     compute_foreground_index(in_labels, sx, sy, /*sz=*/1)
   );
 
-  T gmax = in_labels[0];
-  T gmin = in_labels[0];
+  std::remove_const_t<T> gmax = in_labels[0];
+  std::remove_const_t<T> gmin = in_labels[0];
   for (int64_t i = 1; i < voxels; i++) {
     gmax = std::max(in_labels[i], gmax);
     gmin = std::min(in_labels[i], gmin);
