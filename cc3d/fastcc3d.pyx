@@ -57,6 +57,15 @@ cnp.import_array()
 import numpy as np
 import time
 
+# Read-only input buffers use const template instantiations without changing
+# the C++ interfaces used by callers with mutable pointers.
+ctypedef const uint8_t const_uint8_t
+ctypedef const uint16_t const_uint16_t
+ctypedef const uint32_t const_uint32_t
+ctypedef const uint64_t const_uint64_t
+ctypedef const float const_float
+ctypedef const double const_double
+
 cdef extern from "cc3d.hpp" namespace "cc3d":
   cdef size_t estimate_provisional_label_count[T](
     T* in_labels, int64_t sx, int64_t voxels,
@@ -167,77 +176,65 @@ cdef int64_t even_ceil(int64_t N):
 
 @cython.binding(True)
 def estimate_provisional_labels(data:np.ndarray) -> Tuple[int,int,int]:
-  cdef uint8_t[:] arr_memview8u
-  cdef uint16_t[:] arr_memview16u
-  cdef uint32_t[:] arr_memview32u
-  cdef uint64_t[:] arr_memview64u
-  cdef float[:] arr_memviewf
-  cdef double[:] arr_memviewd
+  cdef const uint8_t[:] arr_memview8u
+  cdef const uint16_t[:] arr_memview16u
+  cdef const uint32_t[:] arr_memview32u
+  cdef const uint64_t[:] arr_memview64u
+  cdef const float[:] arr_memviewf
+  cdef const double[:] arr_memviewd
 
   cdef int64_t first_foreground_row = 0
   cdef int64_t last_foreground_row = 0
 
-  try:
-    # We aren't going to write to the array, but some 
-    # non-modifying operations we'll perform will be blocked 
-    # by this flag, so we'll just unset it and reset it at 
-    # the end.
-    writable = data.flags.writeable
-    if data.flags.owndata:
-      data.setflags(write=1)
+  dtype = data.dtype
+  if data.flags.f_contiguous:
+    sx = data.shape[0]
+  else:
+    sx = data.shape[-1]
 
-    dtype = data.dtype
-    if data.flags.f_contiguous:
-      sx = data.shape[0]
-    else:
-      sx = data.shape[-1]
+  linear_data = _reshape(data, (data.size,))
 
-    linear_data = _reshape(data, (data.size,))
-
-    if dtype in (np.uint64, np.int64):
-      arr_memview64u = linear_data.view(np.uint64)
-      epl = estimate_provisional_label_count[uint64_t](
-        &arr_memview64u[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
-      )
-    elif dtype in (np.uint32, np.int32):
-      arr_memview32u = linear_data.view(np.uint32)
-      epl = estimate_provisional_label_count[uint32_t](
-        &arr_memview32u[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
-      )
-    elif dtype in (np.uint16, np.int16):
-      arr_memview16u = linear_data.view(np.uint16)
-      epl = estimate_provisional_label_count[uint16_t](
-        &arr_memview16u[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
-      )
-    elif dtype in (np.uint8, np.int8, bool):
-      arr_memview8u = linear_data.view(np.uint8)
-      epl = estimate_provisional_label_count[uint8_t](
-        &arr_memview8u[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
-      )
-    elif dtype == np.float32:
-      arr_memviewf = linear_data
-      epl = estimate_provisional_label_count[float](
-        &arr_memviewf[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
-      )
-    elif dtype == np.float64:
-      arr_memviewd = linear_data
-      epl = estimate_provisional_label_count[double](
-        &arr_memviewd[0], sx, linear_data.size,
-        first_foreground_row, last_foreground_row
-      )
-    else:
-      raise TypeError(
-        f"Type {dtype} is not currently supported. "
-        f"Supported: bool, int8, int16, int32, int64, uint8, uint16, uint32, uint64, float16, float32, float64"
-      )
-  finally:
-    if data.flags.owndata:
-      data.setflags(write=writable)
+  if dtype in (np.uint64, np.int64):
+    arr_memview64u = linear_data.view(np.uint64)
+    epl = estimate_provisional_label_count[const_uint64_t](
+      &arr_memview64u[0], sx, linear_data.size,
+      first_foreground_row, last_foreground_row
+    )
+  elif dtype in (np.uint32, np.int32):
+    arr_memview32u = linear_data.view(np.uint32)
+    epl = estimate_provisional_label_count[const_uint32_t](
+      &arr_memview32u[0], sx, linear_data.size,
+      first_foreground_row, last_foreground_row
+    )
+  elif dtype in (np.uint16, np.int16):
+    arr_memview16u = linear_data.view(np.uint16)
+    epl = estimate_provisional_label_count[const_uint16_t](
+      &arr_memview16u[0], sx, linear_data.size,
+      first_foreground_row, last_foreground_row
+    )
+  elif dtype in (np.uint8, np.int8, bool):
+    arr_memview8u = linear_data.view(np.uint8)
+    epl = estimate_provisional_label_count[const_uint8_t](
+      &arr_memview8u[0], sx, linear_data.size,
+      first_foreground_row, last_foreground_row
+    )
+  elif dtype == np.float32:
+    arr_memviewf = linear_data
+    epl = estimate_provisional_label_count[const_float](
+      &arr_memviewf[0], sx, linear_data.size,
+      first_foreground_row, last_foreground_row
+    )
+  elif dtype == np.float64:
+    arr_memviewd = linear_data
+    epl = estimate_provisional_label_count[const_double](
+      &arr_memviewd[0], sx, linear_data.size,
+      first_foreground_row, last_foreground_row
+    )
+  else:
+    raise TypeError(
+      f"Type {dtype} is not currently supported. "
+      f"Supported: bool, int8, int16, int32, int64, uint8, uint16, uint32, uint64, float16, float32, float64"
+    )
 
   return (epl, first_foreground_row, last_foreground_row)
 
@@ -358,12 +355,12 @@ def connected_components(
   cdef int sy = shape[1]
   cdef int sz = shape[2]
 
-  cdef uint8_t[:,:,:] arr_memview8u
-  cdef uint16_t[:,:,:] arr_memview16u
-  cdef uint32_t[:,:,:] arr_memview32u
-  cdef uint64_t[:,:,:] arr_memview64u
-  cdef float[:,:,:] arr_memviewf
-  cdef double[:,:,:] arr_memviewd
+  cdef const uint8_t[:,:,:] arr_memview8u
+  cdef const uint16_t[:,:,:] arr_memview16u
+  cdef const uint32_t[:,:,:] arr_memview32u
+  cdef const uint64_t[:,:,:] arr_memview64u
+  cdef const float[:,:,:] arr_memviewf
+  cdef const double[:,:,:] arr_memviewd
 
   cdef int64_t voxels = <int64_t>sx * <int64_t>sy * <int64_t>sz
   cdef cnp.ndarray[uint16_t, ndim=1] out_labels16 = np.array([], dtype=np.uint16)
@@ -454,166 +451,154 @@ def connected_components(
 
   cdef size_t N = 0
   
-  try:
-    # We aren't going to write to the array, but some 
-    # non-modifying operations we'll perform will be blocked 
-    # by this flag, so we'll just unset it and reset it at 
-    # the end.
-    writable = data.flags.writeable
-    if data.flags.owndata:
-      data.setflags(write=1)
-
-    # This first condition can only happen if there 
-    # is a single X axis aligned foreground row. Let's handle
-    # it hyper efficiently.
-    if delta == 0 and first_foreground_row == last_foreground_row and first_foreground_row >= 0:
-      N = epl_special_row(first_foreground_row, sx, sy, data, out_labels)
-    elif dtype in (np.uint64, np.int64):
-      arr_memview64u = data.view(np.uint64)
-      if out_dtype == np.uint16:
-        connected_components3d[uint64_t, uint16_t](
-          &arr_memview64u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint32:
-        connected_components3d[uint64_t, uint32_t](
-          &arr_memview64u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint64:
-        connected_components3d[uint64_t, uint64_t](
-          &arr_memview64u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
-        )
-    elif dtype in (np.uint32, np.int32):
-      arr_memview32u = data.view(np.uint32)
-      if out_dtype == np.uint16:
-        connected_components3d[uint32_t, uint16_t](
-          &arr_memview32u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint32:
-        connected_components3d[uint32_t, uint32_t](
-          &arr_memview32u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint64:
-        connected_components3d[uint32_t, uint64_t](
-          &arr_memview32u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
-        )
-    elif dtype in (np.uint16, np.int16):
-      arr_memview16u = data.view(np.uint16)
-      if out_dtype == np.uint16:
-        connected_components3d[uint16_t, uint16_t](
-          &arr_memview16u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint32:
-        connected_components3d[uint16_t, uint32_t](
-          &arr_memview16u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint64:
-        connected_components3d[uint16_t, uint64_t](
-          &arr_memview16u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
-        )
-    elif dtype in (np.uint8, np.int8, bool):
-      arr_memview8u = data.view(np.uint8)
-      if out_dtype == np.uint16:
-        connected_components3d[uint8_t, uint16_t](
-          &arr_memview8u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint32:
-        connected_components3d[uint8_t, uint32_t](
-          &arr_memview8u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint64:
-        connected_components3d[uint8_t, uint64_t](
-          &arr_memview8u[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
-        )
-    elif dtype == np.float32:
-      arr_memviewf = data
-      if out_dtype == np.uint16:
-        connected_components3d[float, uint16_t](
-          &arr_memviewf[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint32:
-        connected_components3d[float, uint32_t](
-          &arr_memviewf[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint64:
-        connected_components3d[float, uint64_t](
-          &arr_memviewf[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
-        )
-    elif dtype == np.float64:
-      arr_memviewd = data
-      if out_dtype == np.uint16:
-        connected_components3d[double, uint16_t](
-          &arr_memviewd[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint16_t*>&out_labels16[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint32:
-        connected_components3d[double, uint32_t](
-          &arr_memviewd[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint32_t*>&out_labels32[0], N, 
-          periodic_boundary, binary_image
-        )
-      elif out_dtype == np.uint64:
-        connected_components3d[double, uint64_t](
-          &arr_memviewd[0,0,0],
-          sx, sy, sz, max_labels, connectivity, delta,
-          <uint64_t*>&out_labels64[0], N, 
-          periodic_boundary, binary_image
-        )
-    else:
-      raise TypeError(
-        f"Type {dtype} is not currently supported. "
-        f"Supported: bool, int8, int16, int32, int64, uint8, uint16, uint32, uint64, float16, float32, float64"
+  # This first condition can only happen if there
+  # is a single X axis aligned foreground row. Let's handle
+  # it hyper efficiently.
+  if delta == 0 and first_foreground_row == last_foreground_row and first_foreground_row >= 0:
+    N = epl_special_row(first_foreground_row, sx, sy, data, out_labels)
+  elif dtype in (np.uint64, np.int64):
+    arr_memview64u = data.view(np.uint64)
+    if out_dtype == np.uint16:
+      connected_components3d[const_uint64_t, uint16_t](
+        &arr_memview64u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint16_t*>&out_labels16[0], N,
+        periodic_boundary, binary_image
       )
-  finally:
-    if data.flags.owndata:
-      data.setflags(write=writable)
+    elif out_dtype == np.uint32:
+      connected_components3d[const_uint64_t, uint32_t](
+        &arr_memview64u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint32_t*>&out_labels32[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint64:
+      connected_components3d[const_uint64_t, uint64_t](
+        &arr_memview64u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint64_t*>&out_labels64[0], N,
+        periodic_boundary, binary_image
+      )
+  elif dtype in (np.uint32, np.int32):
+    arr_memview32u = data.view(np.uint32)
+    if out_dtype == np.uint16:
+      connected_components3d[const_uint32_t, uint16_t](
+        &arr_memview32u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint16_t*>&out_labels16[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint32:
+      connected_components3d[const_uint32_t, uint32_t](
+        &arr_memview32u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint32_t*>&out_labels32[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint64:
+      connected_components3d[const_uint32_t, uint64_t](
+        &arr_memview32u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint64_t*>&out_labels64[0], N,
+        periodic_boundary, binary_image
+      )
+  elif dtype in (np.uint16, np.int16):
+    arr_memview16u = data.view(np.uint16)
+    if out_dtype == np.uint16:
+      connected_components3d[const_uint16_t, uint16_t](
+        &arr_memview16u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint16_t*>&out_labels16[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint32:
+      connected_components3d[const_uint16_t, uint32_t](
+        &arr_memview16u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint32_t*>&out_labels32[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint64:
+      connected_components3d[const_uint16_t, uint64_t](
+        &arr_memview16u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint64_t*>&out_labels64[0], N,
+        periodic_boundary, binary_image
+      )
+  elif dtype in (np.uint8, np.int8, bool):
+    arr_memview8u = data.view(np.uint8)
+    if out_dtype == np.uint16:
+      connected_components3d[const_uint8_t, uint16_t](
+        &arr_memview8u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint16_t*>&out_labels16[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint32:
+      connected_components3d[const_uint8_t, uint32_t](
+        &arr_memview8u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint32_t*>&out_labels32[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint64:
+      connected_components3d[const_uint8_t, uint64_t](
+        &arr_memview8u[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint64_t*>&out_labels64[0], N,
+        periodic_boundary, binary_image
+      )
+  elif dtype == np.float32:
+    arr_memviewf = data
+    if out_dtype == np.uint16:
+      connected_components3d[const_float, uint16_t](
+        &arr_memviewf[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint16_t*>&out_labels16[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint32:
+      connected_components3d[const_float, uint32_t](
+        &arr_memviewf[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint32_t*>&out_labels32[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint64:
+      connected_components3d[const_float, uint64_t](
+        &arr_memviewf[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint64_t*>&out_labels64[0], N,
+        periodic_boundary, binary_image
+      )
+  elif dtype == np.float64:
+    arr_memviewd = data
+    if out_dtype == np.uint16:
+      connected_components3d[const_double, uint16_t](
+        &arr_memviewd[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint16_t*>&out_labels16[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint32:
+      connected_components3d[const_double, uint32_t](
+        &arr_memviewd[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint32_t*>&out_labels32[0], N,
+        periodic_boundary, binary_image
+      )
+    elif out_dtype == np.uint64:
+      connected_components3d[const_double, uint64_t](
+        &arr_memviewd[0,0,0],
+        sx, sy, sz, max_labels, connectivity, delta,
+        <uint64_t*>&out_labels64[0], N,
+        periodic_boundary, binary_image
+      )
+  else:
+    raise TypeError(
+      f"Type {dtype} is not currently supported. "
+      f"Supported: bool, int8, int16, int32, int64, uint8, uint16, uint32, uint64, float16, float32, float64"
+    )
 
   out_labels = _final_reshape(out_labels, sx, sy, sz, dims, order)
 

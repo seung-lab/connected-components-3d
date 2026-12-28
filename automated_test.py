@@ -54,6 +54,67 @@ def test_1d_array():
   assert np.all(labels == np.array([[[1,1,1,1]]]))
 
 
+def test_1d_read_only_input():
+  # The input owns its storage, but adding trivial dimensions creates a view.
+  data = np.ones(3)
+  data.flags.writeable = False
+  labels, N = cc3d.connected_components(data, return_N=True)
+  assert N == 1
+  np.testing.assert_array_equal(labels, [1, 1, 1])
+  np.testing.assert_array_equal(data, [1, 1, 1])
+  assert not data.flags.writeable
+
+
+@pytest.mark.parametrize("shape,dtype,order,connectivity,delta,binary_image", [
+  ((2, 4), np.int16, "C", 4, 0, False),
+  ((2, 4), np.uint32, "F", 8, 0, False),
+  ((2, 2, 2), np.uint64, "F", 26, 0, False),
+  ((2, 2, 2), np.float16, "C", 6, 0, False),
+  ((2, 2, 2), np.float32, "F", 18, 1.0, False),
+  ((2, 2, 2), np.float64, "C", 26, 1.0, False),
+  ((2, 2, 2), np.uint8, "F", 6, 0, True),
+  ((2, 2, 2), bool, "C", 26, 0, False),
+])
+def test_read_only_buffer(shape, dtype, order, connectivity, delta, binary_image):
+  data = np.array([0, 1, 2, 0, 1, 2, 0, 3], dtype=dtype).reshape(shape, order=order)
+  data = np.array(data, order=order)
+  # An immutable bytes buffer cannot have its writeable flag toggled on.
+  read_only = np.frombuffer(data.tobytes(order=order), dtype=dtype).reshape(shape, order=order)
+  expected, expected_N = cc3d.connected_components(
+    data, connectivity=connectivity, delta=delta, binary_image=binary_image, return_N=True
+  )
+  labels, N = cc3d.connected_components(
+    read_only, connectivity=connectivity, delta=delta, binary_image=binary_image, return_N=True
+  )
+  assert N == expected_N
+  assert labels.dtype == expected.dtype
+  assert labels.shape == expected.shape
+  np.testing.assert_array_equal(labels, expected)
+  np.testing.assert_array_equal(read_only, data)
+  assert not read_only.flags.writeable
+
+
+def test_read_only_memmap(tmp_path):
+  data = np.array([[[1, 1], [0, 2]], [[2, 0], [3, 3]]], dtype=np.uint16)
+  filename = tmp_path / "labels.dat"
+  data.tofile(filename)
+  read_only = np.memmap(filename, dtype=data.dtype, mode="r", shape=data.shape)
+  expected = cc3d.connected_components(data, connectivity=6)
+  labels = cc3d.connected_components(read_only, connectivity=6)
+  np.testing.assert_array_equal(labels, expected)
+  assert not read_only.flags.writeable
+  assert filename.read_bytes() == data.tobytes()
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_estimate_provisional_labels_read_only(order):
+  data = np.array([[0, 1, 1], [2, 0, 2]], dtype=np.uint16, order=order)
+  read_only = np.frombuffer(data.tobytes(order=order), dtype=data.dtype).reshape(data.shape, order=order)
+  assert cc3d.estimate_provisional_labels(read_only) == cc3d.estimate_provisional_labels(data)
+  np.testing.assert_array_equal(read_only, data)
+  assert not read_only.flags.writeable
+
+
 @pytest.mark.parametrize("connectivity", (4, 6, 8, 18, 26))
 @pytest.mark.parametrize("dtype", TEST_TYPES)
 def test_2d_square(dtype, connectivity):
