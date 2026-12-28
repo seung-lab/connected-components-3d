@@ -1326,6 +1326,53 @@ def test_largest_k(k):
   assert np.all(diffs == diffs2)
   assert len(lbls) == len(retained_labels)
 
+@pytest.mark.parametrize("order", ("C", "F"))
+@pytest.mark.parametrize("precomputed_ccl", (False, True))
+@pytest.mark.parametrize("return_N", (False, True))
+def test_largest_k_zero_selection(order, precomputed_ccl, return_N):
+  # A first dimension of two would let erroneous tuple unpacking succeed
+  # silently, returning two arrays instead of a (labels, count) pair.
+  labels = np.ones((2,3,4), dtype=np.uint16, order=order)
+  result = cc3d.largest_k(
+    labels, k=0, return_N=return_N, precomputed_ccl=precomputed_ccl,
+  )
+
+  if return_N:
+    assert isinstance(result, tuple)
+    out, N = result
+    assert N == 0
+  else:
+    assert isinstance(result, np.ndarray)
+    out = result
+
+  assert out.shape == labels.shape
+  assert out.dtype == np.uint16
+  assert out.flags.c_contiguous if order == "C" else out.flags.f_contiguous
+  assert not np.any(out)
+  assert np.all(labels == 1)
+
+@pytest.mark.parametrize("shape", ((0,), (0,3), (2,0,3)))
+@pytest.mark.parametrize("return_N", (False, True))
+@pytest.mark.parametrize("precomputed_ccl", (False, True))
+def test_largest_k_empty_grid(shape, return_N, precomputed_ccl):
+  labels = np.empty(shape, dtype=np.uint32)
+  result = cc3d.largest_k(
+    labels, k=2, return_N=return_N, precomputed_ccl=precomputed_ccl,
+  )
+
+  if return_N:
+    assert isinstance(result, tuple)
+    out, N = result
+    assert N == 0
+  else:
+    assert isinstance(result, np.ndarray)
+    out = result
+
+  assert out.shape == shape
+  assert out.size == 0
+  assert out.dtype == labels.dtype
+
+
 @pytest.mark.parametrize("connectivity", [4,8])
 def test_periodic_boundary_2d(connectivity):
   labels = np.zeros((10,10), dtype=np.uint32, order="F")
