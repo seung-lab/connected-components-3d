@@ -424,7 +424,8 @@ def connected_components_stack(
 
     if full_binary is None:
       full_binary = binary
-      bottom_cc_img = image[:,:,-1]
+      # A streaming generator may reuse the image buffer for the next slab.
+      bottom_cc_img = image[:,:,-1].copy()
       bottom_cc_labels = cc_labels[:,:,-1]
       continue
 
@@ -506,7 +507,7 @@ def connected_components_stack(
     ])
     full_binary = crackle.remap(full_binary, relabel, preserve_missing_labels=True)
 
-    bottom_cc_img = image[:,:,-1]
+    bottom_cc_img = image[:,:,-1].copy()
     bottom_cc_labels = cc_labels[:,:,-1]
     bottom_cc_labels = fastremap.remap(bottom_cc_labels, relabel, preserve_missing_labels=True)
 
