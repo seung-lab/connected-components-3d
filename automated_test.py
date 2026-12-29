@@ -1819,6 +1819,44 @@ def test_connected_components_stack(binary_image, connectivity):
   assert np.all(res[:] == ans[:,:,:11])
 
 
+@pytest.mark.parametrize("connectivity", [6, 26])
+@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("slab_labels", [
+  [(1, 1), (2, 2), (3, 3)],
+  [(1, 1), (1, 2), (2, 3)],
+])
+@pytest.mark.parametrize("reuse_buffer", [False, True])
+def test_connected_components_stack_reused_buffer(connectivity, order, slab_labels, reuse_buffer):
+  slabs = []
+  for labels in slab_labels:
+    slab = np.empty((3, 2, 2), dtype=np.uint16, order=order)
+    slab[...] = labels
+    slabs.append(slab)
+
+  image = np.concatenate(slabs, axis=2)
+  expected, expected_N = cc3d.connected_components(
+    image, connectivity=connectivity, return_N=True,
+  )
+
+  def stack():
+    buffer = np.empty_like(slabs[0])
+    for slab in slabs:
+      if reuse_buffer:
+        buffer[...] = slab
+        yield buffer
+      else:
+        yield slab
+
+  result, N = cc3d.connected_components_stack(
+    stack(), connectivity=connectivity, return_N=True,
+  )
+
+  assert N == expected_N
+  expected, _ = fastremap.renumber(expected)
+  actual, _ = fastremap.renumber(result[:])
+  np.testing.assert_array_equal(actual, expected)
+
+
 @pytest.mark.parametrize("shape", [(4, 4, 4), (5, 5, 5)])
 @pytest.mark.parametrize("dtype,binary_image", [(bool, False), (np.uint8, True)])
 @pytest.mark.parametrize("order", ["C", "F"])
