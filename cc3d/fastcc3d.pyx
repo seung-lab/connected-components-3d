@@ -759,7 +759,6 @@ def _statistics_helper2d(
   cnp.ndarray[BBOX_T, ndim=1] bounding_boxes,
   uint64_t N
 ):
-  cdef uint64_t voxels = out_labels.size;
   cdef uint64_t sx = out_labels.shape[0]
   cdef uint64_t sy = out_labels.shape[1]
 
@@ -819,7 +818,7 @@ def _statistics_helper2d(
 
   slices = []
   for xs, xe, ys, ye in bbxes:
-    if xs < voxels and ys < voxels:
+    if xs <= xe: # false if the label is missing
       slices.append((slice(xs, int(xe+1)), slice(ys, int(ye+1))))
     else:
       slices.append(None)
@@ -838,7 +837,6 @@ def _statistics_helper3d(
   cnp.ndarray[BBOX_T, ndim=1] bounding_boxes,
   uint64_t N
 ):
-  cdef uint64_t voxels = out_labels.size;
   cdef uint64_t sx = out_labels.shape[0]
   cdef uint64_t sy = out_labels.shape[1]
   cdef uint64_t sz = out_labels.shape[2]
@@ -913,7 +911,7 @@ def _statistics_helper3d(
 
   slices = []
   for xs, xe, ys, ye, zs, ze in bbxes:
-    if xs < voxels and ys < voxels and zs < voxels:
+    if xs <= xe: # false if the label is missing
       slices.append((slice(xs, int(xe+1)), slice(ys, int(ye+1)), slice(zs, int(ze+1))))
     else:
       slices.append(None)
