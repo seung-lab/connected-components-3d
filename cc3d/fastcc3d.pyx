@@ -818,7 +818,8 @@ def _statistics_helper2d(
 
   slices = []
   for xs, xe, ys, ye in bbxes:
-    if xs <= xe: # false if the label is missing
+    # start > end if the label is missing
+    if xs <= xe < sx and ys <= ye < sy:
       slices.append((slice(xs, int(xe+1)), slice(ys, int(ye+1))))
     else:
       slices.append(None)
@@ -911,7 +912,8 @@ def _statistics_helper3d(
 
   slices = []
   for xs, xe, ys, ye, zs, ze in bbxes:
-    if xs <= xe: # false if the label is missing
+    # start > end if the label is missing
+    if xs <= xe < sx and ys <= ye < sy and zs <= ze < sz:
       slices.append((slice(xs, int(xe+1)), slice(ys, int(ye+1)), slice(zs, int(ze+1))))
     else:
       slices.append(None)
