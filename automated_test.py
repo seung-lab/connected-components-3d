@@ -1109,6 +1109,23 @@ def test_statistics_2d(order, dtype):
   assert np.all(stats["centroids"][0] == np.array([255.5,255.5]))
 
 
+# 300 x 300 and 50 x 50 x 50 have more voxels than the largest uint16,
+# 70000 needs uint32 bounding boxes
+@pytest.mark.parametrize("shape", [
+  (10,10), (300,300), (70000,10),
+  (10,10,10), (50,50,50), (70000,10,10),
+])
+def test_statistics_missing_label(shape):
+  labels = np.zeros(shape, dtype=np.uint32)
+  labels[(slice(1,3),) * len(shape)] = 1
+  labels[(slice(5,7),) * len(shape)] = 3
+
+  bounding_boxes = cc3d.statistics(labels)["bounding_boxes"]
+  assert bounding_boxes[1] == (slice(1,3),) * len(shape)
+  assert bounding_boxes[2] is None
+  assert bounding_boxes[3] == (slice(5,7),) * len(shape)
+
+
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("dtype", (np.uint8, np.int8))
 def test_statistics_big(order, dtype):
