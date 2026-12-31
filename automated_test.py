@@ -1241,6 +1241,49 @@ def test_continuous_blocks(dtype, connectivity, order):
   )
   assert np.all(np.unique(out)== [0,1,2])
 
+@pytest.mark.parametrize("dtype", (np.int8, np.int16, np.int32, np.int64, np.float32, np.float64))
+@pytest.mark.parametrize("connectivity", (4, 8, 6, 18, 26))
+@pytest.mark.parametrize("order", ("C", "F"))
+def test_continuous_ccl_negative_values(order, dtype, connectivity):
+  labels = np.array([
+    [-3, -1,  1,  3],
+    [-3, -1,  1,  3],
+    [ 0,  0,  0,  0],
+    [-90, -90, 90, 90],
+  ], dtype=dtype, order=order)
+  ans = np.array([
+    [1, 1, 1, 1],
+    [1, 1, 1, 1],
+    [0, 0, 0, 0],
+    [2, 2, 3, 3],
+  ])
+
+  if connectivity in (6, 18, 26):
+    labels = labels[:,:,np.newaxis]
+    ans = ans[:,:,np.newaxis]
+
+  out, N = cc3d.connected_components(
+    labels, delta=2, connectivity=connectivity, return_N=True
+  )
+  assert N == 3
+  assert len(np.unique(np.stack([out.ravel(), ans.ravel()]), axis=1).T) == 4
+
+@pytest.mark.parametrize("dtype", (np.uint8, np.int16, np.uint16, np.float32))
+@pytest.mark.parametrize("connectivity", (4, 8))
+@pytest.mark.parametrize("order", ("C", "F"))
+def test_continuous_ccl_extremes_not_joined(order, dtype, connectivity):
+  labels = np.array([
+    [  1,   1, 100],
+    [  1,   1, 100],
+    [100, 100, 100],
+  ], dtype=dtype, order=order)
+
+  out, N = cc3d.connected_components(
+    labels, delta=10, connectivity=connectivity, return_N=True
+  )
+  assert N == 2
+  assert np.all((out == out[0,0]) == (labels == 1))
+
 @pytest.mark.parametrize("dtype", TEST_TYPES)
 @pytest.mark.parametrize("connectivity", (6,18,26))
 @pytest.mark.parametrize("order", ("C", "F"))
