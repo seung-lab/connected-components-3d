@@ -1268,6 +1268,35 @@ def test_continuous_ccl_negative_values(order, dtype, connectivity):
   assert N == 3
   assert len(np.unique(np.stack([out.ravel(), ans.ravel()]), axis=1).T) == 4
 
+@pytest.mark.parametrize("dtype", (np.int8, np.int16, np.int32, np.int64))
+@pytest.mark.parametrize("connectivity", (4, 8, 6, 18, 26))
+def test_continuous_ccl_signed_large_delta(dtype, connectivity):
+  info = np.iinfo(dtype)
+  low, high = int(info.min), int(info.max)
+
+  def count(a, b, delta):
+    labels = np.array([[a, a], [b, b]], dtype=dtype)
+    return cc3d.connected_components(
+      labels, delta=delta, connectivity=connectivity, return_N=True
+    )[1]
+
+  # the difference is larger than the largest value of dtype
+  diff = (high - 27) * 2
+  assert count(-(high - 27), high - 27, high) == 2
+  assert count(-(high - 27), high - 27, diff - 1) == 2
+  assert count(-(high - 27), high - 27, diff) == 1
+
+  assert count(low, high, high - low - 1) == 2
+  assert count(low, high, high - low) == 1
+
+  # values that differ along the first row
+  labels = np.array([[low, high, 1], [low, high, 1]], dtype=dtype)
+  out, N = cc3d.connected_components(
+    labels, delta=high - low, connectivity=connectivity, return_N=True
+  )
+  assert N == 1
+  assert np.all(out == 1)
+
 @pytest.mark.parametrize("dtype", (np.uint8, np.int16, np.uint16, np.float32))
 @pytest.mark.parametrize("connectivity", (4, 8))
 @pytest.mark.parametrize("order", ("C", "F"))

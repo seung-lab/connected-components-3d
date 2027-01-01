@@ -272,7 +272,9 @@ def connected_components(
       as the second argument of a return tuple.
     delta (same as data): >= 0. Connect together values whose 
       difference in value is <= delta. Useful for rough 
-      segmentations of continuously valued images.
+      segmentations of continuously valued images. For signed
+      integers, delta can be as large as the maximum of the
+      unsigned type of the same size (e.g. 255 for int8).
     out_dtype: if specified, must be one of np.uint16, np.uint32, np.uint64.
       If not specified, it will be automatically determined. Most of the time,
       you should leave this off so that the smallest safe dtype will be used.
@@ -285,7 +287,8 @@ def connected_components(
     binary_image: if True, regardless of the input type,
       treat as a binary image (foreground > 0, background == 0).
       Certain inputs will always be treated as a binary 
-      image (e.g. bool dtype, delta == max int or max float etc.).
+      image (e.g. bool dtype, delta == max int of an unsigned
+      dtype or max float etc.).
       Certain optimizations are available for binary images that
       are not possible for multivalued images.
 
@@ -389,8 +392,13 @@ def connected_components(
     delta = float(delta)
     binary_image = binary_image or (delta == np.finfo(dtype).max)
   else:
+    # Two signed integers can differ by more than the largest value
+    # of their type, so for them it doesn't mean a binary image.
     delta = int(delta)
-    binary_image = binary_image or (delta == np.iinfo(dtype).max)
+    binary_image = binary_image or (
+      np.issubdtype(dtype, np.unsignedinteger)
+      and delta == np.iinfo(dtype).max
+    )
 
   # Signed integers are passed as unsigned ones of the same size.
   cdef native_bool is_signed = np.issubdtype(dtype, np.signedinteger)

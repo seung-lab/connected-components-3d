@@ -84,7 +84,8 @@ bool match(const T cur, const T val, const T delta) {
     return (cur > val ? cur - val : val - cur) <= delta;
   }
   else if constexpr (std::is_integral_v<T>) {
-    // the difference of two signed integers may only fit the unsigned type
+    // the difference of two signed integers may only fit the unsigned type,
+    // and delta holds the bits of an unsigned value for the same reason
     using U = std::make_unsigned_t<T>;
     const U diff = (cur > val) 
       ? static_cast<U>(cur) - static_cast<U>(val) 
