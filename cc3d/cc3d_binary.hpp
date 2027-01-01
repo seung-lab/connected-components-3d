@@ -1235,7 +1235,8 @@ OUT* connected_components2d_8_binary(
   loc = voxels - 1;
 
   int64_t xstart = 0, xend = 0;
-  int64_t overwrite_target = voxels >> 2;
+  // number of 2x2 blocks, i.e. of temporary labels at the start of out_labels
+  const int64_t overwrite_target = osx * ((sy + 1) >> 1);
 
   for (int64_t y = sy - 1; y >= 0; y--) {
     const int64_t ymax = (y < sy - 1) ? y+1 : y;
