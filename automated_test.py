@@ -1905,6 +1905,19 @@ def test_binary_image_odd_capacity(out_dtype, order):
   assert np.all(out == 1)
 
 
+@pytest.mark.parametrize("shape", [(1,1,3), (1,9,1), (33,1,1), (1,5,5), (5,5,1), (5,5,5)])
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_binary_image_26_capacity(shape, order):
+  labels = np.zeros(shape, dtype=bool, order=order)
+  labels[::2, ::2, ::2] = True
+
+  out, N = cc3d.connected_components(labels, connectivity=26, return_N=True)
+
+  assert N == np.count_nonzero(labels)
+  assert np.unique(out[labels]).size == N
+  assert np.all(out[~labels] == 0)
+
+
 @pytest.mark.parametrize("dtype", INT_TYPES)
 @pytest.mark.parametrize("connectivity", [6, 18, 26])
 @pytest.mark.parametrize("periodic_boundary", [False, True])
