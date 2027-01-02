@@ -47,7 +47,10 @@ OUT* connected_components3d_26_binary(
   }
 
   max_labels++; // corrects Cython estimation
-  max_labels = std::min(max_labels, static_cast<size_t>(voxels >> 2) + 1); // + 1L for an array with no zeros
+  // a voxel only gets a new label if none of its neighbors has one, so there
+  // is at most one label per 2x2x2 block, including blocks cut off by the border
+  const size_t blocks = ((sx + 1) >> 1) * ((sy + 1) >> 1) * ((sz + 1) >> 1);
+  max_labels = std::min(max_labels, blocks + 1); // + 1L for an array with no zeros
   max_labels++; // if voxels is odd, then you need an extra one
   max_labels = std::min(max_labels, static_cast<size_t>(std::numeric_limits<OUT>::max()));
 
