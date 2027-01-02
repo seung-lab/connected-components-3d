@@ -1109,6 +1109,23 @@ def test_statistics_2d(order, dtype):
   assert np.all(stats["centroids"][0] == np.array([255.5,255.5]))
 
 
+# 300 x 300 and 50 x 50 x 50 have more voxels than the largest uint16,
+# 70000 needs uint32 bounding boxes
+@pytest.mark.parametrize("shape", [
+  (10,10), (300,300), (70000,10),
+  (10,10,10), (50,50,50), (70000,10,10),
+])
+def test_statistics_missing_label(shape):
+  labels = np.zeros(shape, dtype=np.uint32)
+  labels[(slice(1,3),) * len(shape)] = 1
+  labels[(slice(5,7),) * len(shape)] = 3
+
+  bounding_boxes = cc3d.statistics(labels)["bounding_boxes"]
+  assert bounding_boxes[1] == (slice(1,3),) * len(shape)
+  assert bounding_boxes[2] is None
+  assert bounding_boxes[3] == (slice(5,7),) * len(shape)
+
+
 @pytest.mark.parametrize("order", ["C", "F"])
 @pytest.mark.parametrize("dtype", (np.uint8, np.int8))
 def test_statistics_big(order, dtype):
@@ -1888,6 +1905,19 @@ def test_binary_image_odd_capacity(out_dtype, order):
   assert np.all(out == 1)
 
 
+@pytest.mark.parametrize("shape", [(1,1,3), (1,9,1), (33,1,1), (1,5,5), (5,5,1), (5,5,5)])
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_binary_image_26_capacity(shape, order):
+  labels = np.zeros(shape, dtype=bool, order=order)
+  labels[::2, ::2, ::2] = True
+
+  out, N = cc3d.connected_components(labels, connectivity=26, return_N=True)
+
+  assert N == np.count_nonzero(labels)
+  assert np.unique(out[labels]).size == N
+  assert np.all(out[~labels] == 0)
+
+
 @pytest.mark.parametrize("dtype", INT_TYPES)
 @pytest.mark.parametrize("connectivity", [6, 18, 26])
 @pytest.mark.parametrize("periodic_boundary", [False, True])
@@ -1926,10 +1956,6 @@ def test_binary_image_2d(dtype, connectivity, periodic_boundary, size):
 
   assert np.all(known_out == binary_out)
 
-
-
-
-
 @pytest.mark.parametrize("parallel", (2, 7, 200)) # 200 > number of z-planes
 @pytest.mark.parametrize("order", ("C", "F"))
 @pytest.mark.parametrize("num_colors", (0, 1, 5, 100))
@@ -1967,3 +1993,26 @@ def test_parallel_all_different(connectivity):
 def test_parallel_unsupported(shape, kwargs):
   with pytest.raises(ValueError):
     cc3d.connected_components(np.ones(shape, dtype=np.uint8), **{ "parallel": 2, **kwargs })
+
+@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("shape", [(1,4), (3,1), (3,5), (5,3), (7,7), (8,5), (5,8), (33,35)])
+def test_binary_image_2d_8_odd_size(shape, order):
+  # a single foreground pixel, labels of 2x2 blocks must not remain in the background
+  for i in range(shape[0]):
+    for j in range(shape[1]):
+      mask = np.zeros(shape, dtype=bool, order=order)
+      mask[i,j] = True
+      labels, N = cc3d.connected_components(mask, connectivity=8, return_N=True)
+      assert N == 1
+      assert np.all(labels == mask)
+
+  rng = np.random.default_rng(0)
+  for density in [0.2, 0.5, 0.8]:
+    mask = np.asarray(rng.random(shape) < density, order=order)
+    binary_out = cc3d.connected_components(mask, connectivity=8)
+    # cast to avoid triggering the special binary behavior
+    known_out = cc3d.connected_components(mask.astype(np.uint8), connectivity=8)
+
+    known_out, _ = fastremap.renumber(known_out)
+    binary_out, _ = fastremap.renumber(binary_out)
+    assert np.all(known_out == binary_out)

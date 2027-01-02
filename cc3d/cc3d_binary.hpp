@@ -47,7 +47,10 @@ OUT* connected_components3d_26_binary(
   }
 
   max_labels++; // corrects Cython estimation
-  max_labels = std::min(max_labels, static_cast<size_t>(voxels >> 2) + 1); // + 1L for an array with no zeros
+  // a voxel only gets a new label if none of its neighbors has one, so there
+  // is at most one label per 2x2x2 block, including blocks cut off by the border
+  const size_t blocks = ((sx + 1) >> 1) * ((sy + 1) >> 1) * ((sz + 1) >> 1);
+  max_labels = std::min(max_labels, blocks + 1); // + 1L for an array with no zeros
   max_labels++; // if voxels is odd, then you need an extra one
   max_labels = std::min(max_labels, static_cast<size_t>(std::numeric_limits<OUT>::max()));
 
@@ -1232,30 +1235,30 @@ OUT* connected_components2d_8_binary(
 
   // Raster Scan 2: Write final labels based on equivalences
   N = next_label - 1;
-  loc = voxels - 1;
 
-  int64_t xstart = 0, xend = 0;
-  int64_t overwrite_target = voxels >> 2;
-
-  for (int64_t y = sy - 1; y >= 0; y--) {
+  // The labels of the 2x2 blocks are stored at the start of out_labels.
+  // Walking backwards, each one is read and cleared before the pixels of
+  // its block are written. That way, they don't remain in the background
+  // and only the blocks visited in the first pass need to be visited.
+  for (int64_t y = (sy - 1) & ~static_cast<int64_t>(1); y >= 0; y -= 2) {
     const int64_t ymax = (y < sy - 1) ? y+1 : y;
-    
-    // because we are reusing the first part of the 
-    // output labels, must overwrite all pixels in that
-    // region
-    if (y * sx < overwrite_target) {
-      xstart = 0;
-      xend = sx;
-    }
-    else {
-      xstart = std::min(runs[y << 1], runs[ymax << 1]) & 0xfffffffffffffffe; // round down to multiple of 2
-      xend = std::max(runs[(y << 1) + 1], runs[(ymax << 1) + 1]);
-    }
+    const int64_t xstart = std::min(runs[y << 1], runs[ymax << 1]) & 0xfffffffffffffffe; // round down to multiple of 2
+    const int64_t xend = std::max(runs[(y << 1) + 1], runs[(ymax << 1) + 1]);
 
-    loc = (xend - 1) + sx * y;
-    for (int64_t x = xend - 1; x >= xstart; x--, loc--) {
-      oloc = (x >> 1) + ((sx+1) >> 1) * (y >> 1);
-      out_labels[loc] = (static_cast<OUT>(in_labels[loc] == 0) - 1) & renumber[out_labels[oloc]];
+    for (int64_t x = (xend - 1) & ~static_cast<int64_t>(1); x >= xstart; x -= 2) {
+      loc = x + sx * y;
+      oloc = (x >> 1) + osx * (y >> 1);
+
+      label = renumber[out_labels[oloc]];
+      out_labels[oloc] = 0;
+
+      for (int64_t yi = ymax; yi >= y; yi--) {
+        const int64_t row = loc + sx * (yi - y);
+        if (x < sx - 1) {
+          out_labels[row + 1] = (static_cast<OUT>(in_labels[row + 1] == 0) - 1) & label;
+        }
+        out_labels[row] = (static_cast<OUT>(in_labels[row] == 0) - 1) & label;
+      }
     }
   }
 
