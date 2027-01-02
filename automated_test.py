@@ -1268,6 +1268,29 @@ def test_continuous_ccl_negative_values(order, dtype, connectivity):
   assert N == 3
   assert len(np.unique(np.stack([out.ravel(), ans.ravel()]), axis=1).T) == 4
 
+@pytest.mark.parametrize("dtype", (np.float32, np.float64))
+@pytest.mark.parametrize("connectivity", (4, 8, 6, 18, 26))
+@pytest.mark.parametrize("order", ("C", "F"))
+def test_continuous_ccl_nan(order, dtype, connectivity):
+  labels = np.ones((5, 6), dtype=dtype, order=order)
+  labels[2,3] = np.nan
+
+  if connectivity in (6, 18, 26):
+    labels = np.stack([ labels, labels ], axis=2)
+
+  with pytest.raises(ValueError, match="NaN"):
+    cc3d.connected_components(labels, delta=1, connectivity=connectivity)
+
+  # NaN is only an error for continuous images
+  _, N = cc3d.connected_components(
+    labels, connectivity=connectivity, return_N=True
+  )
+  assert N == 1 + np.count_nonzero(np.isnan(labels))
+
+  for kwargs in ({ "binary_image": True }, { "delta": np.finfo(dtype).max }):
+    out = cc3d.connected_components(labels, connectivity=connectivity, **kwargs)
+    assert np.all(out == 1)
+
 @pytest.mark.parametrize("dtype", (np.int8, np.int16, np.int32, np.int64))
 @pytest.mark.parametrize("connectivity", (4, 8, 6, 18, 26))
 def test_continuous_ccl_signed_large_delta(dtype, connectivity):

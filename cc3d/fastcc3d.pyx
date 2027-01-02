@@ -275,6 +275,8 @@ def connected_components(
       segmentations of continuously valued images. For signed
       integers, delta can be as large as the maximum of the
       unsigned type of the same size (e.g. 255 for int8).
+      Raises a ValueError if delta != 0 and the image contains
+      NaN, unless it is treated as a binary image.
     out_dtype: if specified, must be one of np.uint16, np.uint32, np.uint64.
       If not specified, it will be automatically determined. Most of the time,
       you should leave this off so that the smallest safe dtype will be used.
@@ -391,6 +393,9 @@ def connected_components(
   if np.issubdtype(dtype, np.floating):
     delta = float(delta)
     binary_image = binary_image or (delta == np.finfo(dtype).max)
+    # min propagates NaN and doesn't need a temporary array like np.isnan(data)
+    if delta != 0 and not binary_image and np.isnan(np.min(data)):
+      raise ValueError("NaN is not supported for continuous images (delta != 0).")
   else:
     # Two signed integers can differ by more than the largest value
     # of their type, so for them it doesn't mean a binary image.
