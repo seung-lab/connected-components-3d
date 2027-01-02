@@ -80,6 +80,10 @@ labels_out = cc3d.connected_components(labels_in, binary_image=True)
 # same as above, but less efficient
 labels_out = cc3d.connected_components(labels_in > 0)
 
+# Use multiple threads. The output is the same regardless of the number of threads.
+# Currently only supported for 6 and 26-connected multivalued 3D images.
+labels_out = cc3d.connected_components(labels_in, connectivity=26, parallel=8)
+
 # If you need the borders to wrap around (e.g. for simulations, world maps)
 # specify periodic_boundary=True, currently only supported for
 # 4 and 8 (2d) and 6 (3d) connectivities.
