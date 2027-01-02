@@ -138,7 +138,11 @@ def connected_components(  # type: ignore[misc]
             as the second argument of a return tuple.
         delta (same as data): Must be greater than or equal 0. Connect together
             values whose difference in value is <= delta. Useful for rough
-            segmentations of continuously valued images.
+            segmentations of continuously valued images. For signed
+            integers, delta can be as large as the maximum of the
+            unsigned type of the same size (e.g. 255 for int8).
+            Raises a ValueError if delta != 0 and the image contains
+            NaN, unless it is treated as a binary image.
         out_dtype: If specified, must be one of np.uint16, np.uint32, np.uint64.
             If not specified, it will be automatically determined. Most of the time,
             you should leave this off so that the smallest safe dtype will be used.
@@ -150,7 +154,8 @@ def connected_components(  # type: ignore[misc]
         binary_image: If True, regardless of the input type,
             treat as a binary image (foreground > 0, background == 0).
             Certain inputs will always be treated as a binary
-            image (e.g. bool dtype, delta == max int or max float etc.).
+            image (e.g. bool dtype, delta == max int of an unsigned
+            dtype or max float etc.).
 
     Returns:
         Returns either a tuple `(out, N)` if return_N is True, or just `out`

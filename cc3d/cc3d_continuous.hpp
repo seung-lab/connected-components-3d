@@ -83,6 +83,15 @@ bool match(const T cur, const T val, const T delta) {
   if constexpr (std::is_unsigned_v<T>) {
     return (cur > val ? cur - val : val - cur) <= delta;
   }
+  else if constexpr (std::is_integral_v<T>) {
+    // the difference of two signed integers may only fit the unsigned type,
+    // and delta holds the bits of an unsigned value for the same reason
+    using U = std::make_unsigned_t<T>;
+    const U diff = (cur > val) 
+      ? static_cast<U>(cur) - static_cast<U>(val) 
+      : static_cast<U>(val) - static_cast<U>(cur);
+    return diff <= static_cast<U>(delta);
+  }
   else {
     return std::abs(cur - val) <= delta;
   }
@@ -340,10 +349,11 @@ OUT* connected_components2d_8(
         continue;
       }
       else if (
+        // cur and B match every value in the image, including A, C, and D
         y > 0 
         && in_labels[loc + B]
-        && (std::min(cur, in_labels[loc + B]) - gmin <= delta) // avoid underflow
-        && (gmax - std::max(cur, in_labels[loc + B]) <= delta) // avoid overflow
+        && match(std::max(cur, in_labels[loc + B]), static_cast<T>(gmin), delta)
+        && match(static_cast<T>(gmax), std::min(cur, in_labels[loc + B]), delta)
       ) {
         out_labels[loc] = out_labels[loc + B];
         continue;        
@@ -393,37 +403,12 @@ OUT* connected_components2d_8(
 }
 
 template <typename T, typename OUT = uint32_t>
-OUT* connected_components3d(
+OUT* connected_components_delta(
     T* in_labels, 
     const int64_t sx, const int64_t sy, const int64_t sz,
     size_t max_labels, const int64_t connectivity, const T delta,
-    OUT *out_labels = NULL, size_t &N = _dummy_N, 
-    const bool periodic_boundary = false, 
-    const bool is_binary_image = false
+    OUT *out_labels = NULL, size_t &N = _dummy_N
   ) {
-
-  // see fastcc3d.pyx, we try to determine what 
-  // should be considered a binary image via 
-  // user input and array characteristics
-  if (is_binary_image) {
-    return connected_components3d_binary<T,OUT>(
-      in_labels, sx, sy, sz, 
-      max_labels, connectivity, 
-      out_labels, N, periodic_boundary
-    );
-  }
-  // for performance, shouldn't be "more correct"
-  else if (delta == 0) {
-    return connected_components3d<T,OUT>(
-      in_labels, sx, sy, sz, 
-      max_labels, connectivity, 
-      out_labels, N, periodic_boundary
-    );
-  }
-
-  if (periodic_boundary) {
-    throw std::runtime_error("periodic_boundary is not currently supported for continuous data.");
-  }
 
   if (connectivity == 26 || connectivity == 18 || connectivity == 6) {
     return connected_components3d_continuous<T, OUT>(
@@ -453,6 +438,61 @@ OUT* connected_components3d(
   else {
     throw std::runtime_error("Only 4 and 8 2D and 6, 18, and 26 3D connectivities are supported.");
   }
+}
+
+// is_signed: in_labels holds signed integers though T is an unsigned type
+//   of the same size. This only makes a difference if delta != 0.
+template <typename T, typename OUT = uint32_t>
+OUT* connected_components3d(
+    T* in_labels, 
+    const int64_t sx, const int64_t sy, const int64_t sz,
+    size_t max_labels, const int64_t connectivity, const T delta,
+    OUT *out_labels = NULL, size_t &N = _dummy_N, 
+    const bool periodic_boundary = false, 
+    const bool is_binary_image = false,
+    const bool is_signed = false
+  ) {
+
+  // see fastcc3d.pyx, we try to determine what 
+  // should be considered a binary image via 
+  // user input and array characteristics
+  if (is_binary_image) {
+    return connected_components3d_binary<T,OUT>(
+      in_labels, sx, sy, sz, 
+      max_labels, connectivity, 
+      out_labels, N, periodic_boundary
+    );
+  }
+  // for performance, shouldn't be "more correct"
+  else if (delta == 0) {
+    return connected_components3d<T,OUT>(
+      in_labels, sx, sy, sz, 
+      max_labels, connectivity, 
+      out_labels, N, periodic_boundary
+    );
+  }
+
+  if (periodic_boundary) {
+    throw std::runtime_error("periodic_boundary is not currently supported for continuous data.");
+  }
+
+  using V = std::remove_const_t<T>;
+  if constexpr (std::is_unsigned_v<V> && !std::is_same_v<V, bool>) {
+    if (is_signed) {
+      using S = std::make_signed_t<T>; // keeps const
+      return connected_components_delta<S, OUT>(
+        reinterpret_cast<S*>(in_labels), sx, sy, sz,
+        max_labels, connectivity, static_cast<S>(delta),
+        out_labels, N
+      );
+    }
+  }
+
+  return connected_components_delta<T, OUT>(
+    in_labels, sx, sy, sz, 
+    max_labels, connectivity, delta,
+    out_labels, N
+  );
 }
 
 template <typename T, typename OUT = uint32_t>

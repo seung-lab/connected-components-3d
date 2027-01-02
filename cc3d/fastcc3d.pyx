@@ -79,7 +79,8 @@ cdef extern from "cc3d_continuous.hpp" namespace "cc3d":
     int64_t sx, int64_t sy, int64_t sz,
     int64_t max_labels, int64_t connectivity, T delta,
     U* out_labels, size_t &N, 
-    native_bool periodic_boundary, native_bool binary_image
+    native_bool periodic_boundary, native_bool binary_image,
+    native_bool is_signed
   ) except + nogil
 
 cdef extern from "cc3d_graphs.hpp" namespace "cc3d":
@@ -271,7 +272,11 @@ def connected_components(
       as the second argument of a return tuple.
     delta (same as data): >= 0. Connect together values whose 
       difference in value is <= delta. Useful for rough 
-      segmentations of continuously valued images.
+      segmentations of continuously valued images. For signed
+      integers, delta can be as large as the maximum of the
+      unsigned type of the same size (e.g. 255 for int8).
+      Raises a ValueError if delta != 0 and the image contains
+      NaN, unless it is treated as a binary image.
     out_dtype: if specified, must be one of np.uint16, np.uint32, np.uint64.
       If not specified, it will be automatically determined. Most of the time,
       you should leave this off so that the smallest safe dtype will be used.
@@ -284,7 +289,8 @@ def connected_components(
     binary_image: if True, regardless of the input type,
       treat as a binary image (foreground > 0, background == 0).
       Certain inputs will always be treated as a binary 
-      image (e.g. bool dtype, delta == max int or max float etc.).
+      image (e.g. bool dtype, delta == max int of an unsigned
+      dtype or max float etc.).
       Certain optimizations are available for binary images that
       are not possible for multivalued images.
 
@@ -387,9 +393,20 @@ def connected_components(
   if np.issubdtype(dtype, np.floating):
     delta = float(delta)
     binary_image = binary_image or (delta == np.finfo(dtype).max)
+    # min propagates NaN and doesn't need a temporary array like np.isnan(data)
+    if delta != 0 and not binary_image and np.isnan(np.min(data)):
+      raise ValueError("NaN is not supported for continuous images (delta != 0).")
   else:
+    # Two signed integers can differ by more than the largest value
+    # of their type, so for them it doesn't mean a binary image.
     delta = int(delta)
-    binary_image = binary_image or (delta == np.iinfo(dtype).max)
+    binary_image = binary_image or (
+      np.issubdtype(dtype, np.unsignedinteger)
+      and delta == np.iinfo(dtype).max
+    )
+
+  # Signed integers are passed as unsigned ones of the same size.
+  cdef native_bool is_signed = np.issubdtype(dtype, np.signedinteger)
 
   # OpenCV made a great point that for binary images,
   # the highest number of provisional labels is 
@@ -463,21 +480,21 @@ def connected_components(
         &arr_memview64u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint16_t*>&out_labels16[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint32:
       connected_components3d[const_uint64_t, uint32_t](
         &arr_memview64u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint32_t*>&out_labels32[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint64:
       connected_components3d[const_uint64_t, uint64_t](
         &arr_memview64u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint64_t*>&out_labels64[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
   elif dtype in (np.uint32, np.int32):
     arr_memview32u = data.view(np.uint32)
@@ -486,21 +503,21 @@ def connected_components(
         &arr_memview32u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint16_t*>&out_labels16[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint32:
       connected_components3d[const_uint32_t, uint32_t](
         &arr_memview32u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint32_t*>&out_labels32[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint64:
       connected_components3d[const_uint32_t, uint64_t](
         &arr_memview32u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint64_t*>&out_labels64[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
   elif dtype in (np.uint16, np.int16):
     arr_memview16u = data.view(np.uint16)
@@ -509,21 +526,21 @@ def connected_components(
         &arr_memview16u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint16_t*>&out_labels16[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint32:
       connected_components3d[const_uint16_t, uint32_t](
         &arr_memview16u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint32_t*>&out_labels32[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint64:
       connected_components3d[const_uint16_t, uint64_t](
         &arr_memview16u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint64_t*>&out_labels64[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
   elif dtype in (np.uint8, np.int8, bool):
     arr_memview8u = data.view(np.uint8)
@@ -532,21 +549,21 @@ def connected_components(
         &arr_memview8u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint16_t*>&out_labels16[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint32:
       connected_components3d[const_uint8_t, uint32_t](
         &arr_memview8u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint32_t*>&out_labels32[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint64:
       connected_components3d[const_uint8_t, uint64_t](
         &arr_memview8u[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint64_t*>&out_labels64[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
   elif dtype == np.float32:
     arr_memviewf = data
@@ -555,21 +572,21 @@ def connected_components(
         &arr_memviewf[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint16_t*>&out_labels16[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint32:
       connected_components3d[const_float, uint32_t](
         &arr_memviewf[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint32_t*>&out_labels32[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint64:
       connected_components3d[const_float, uint64_t](
         &arr_memviewf[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint64_t*>&out_labels64[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
   elif dtype == np.float64:
     arr_memviewd = data
@@ -578,21 +595,21 @@ def connected_components(
         &arr_memviewd[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint16_t*>&out_labels16[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint32:
       connected_components3d[const_double, uint32_t](
         &arr_memviewd[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint32_t*>&out_labels32[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
     elif out_dtype == np.uint64:
       connected_components3d[const_double, uint64_t](
         &arr_memviewd[0,0,0],
         sx, sy, sz, max_labels, connectivity, delta,
         <uint64_t*>&out_labels64[0], N,
-        periodic_boundary, binary_image
+        periodic_boundary, binary_image, is_signed
       )
   else:
     raise TypeError(
