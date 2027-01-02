@@ -1956,6 +1956,25 @@ def test_binary_image_2d(dtype, connectivity, periodic_boundary, size):
 
   assert np.all(known_out == binary_out)
 
+@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("shape", [(1,4), (3,1), (3,5), (5,3), (7,7), (8,5), (5,8), (33,35)])
+def test_binary_image_2d_8_odd_size(shape, order):
+  # a single foreground pixel, labels of 2x2 blocks must not remain in the background
+  for i in range(shape[0]):
+    for j in range(shape[1]):
+      mask = np.zeros(shape, dtype=bool, order=order)
+      mask[i,j] = True
+      labels, N = cc3d.connected_components(mask, connectivity=8, return_N=True)
+      assert N == 1
+      assert np.all(labels == mask)
 
+  rng = np.random.default_rng(0)
+  for density in [0.2, 0.5, 0.8]:
+    mask = np.asarray(rng.random(shape) < density, order=order)
+    binary_out = cc3d.connected_components(mask, connectivity=8)
+    # cast to avoid triggering the special binary behavior
+    known_out = cc3d.connected_components(mask.astype(np.uint8), connectivity=8)
 
-
+    known_out, _ = fastremap.renumber(known_out)
+    binary_out, _ = fastremap.renumber(binary_out)
+    assert np.all(known_out == binary_out)
